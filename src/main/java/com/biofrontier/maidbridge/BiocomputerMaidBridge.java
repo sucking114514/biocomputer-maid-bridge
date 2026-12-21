@@ -12,12 +12,15 @@ import com.biofrontier.maidbridge.registry.ModItems;
 import com.biofrontier.maidbridge.registry.ModMenus;
 import com.mojang.logging.LogUtils;
 import com.simibubi.create.api.behaviour.display.DisplaySource;
+import net.minecraft.server.level.ServerLevel;
 import net.neoforged.bus.api.IEventBus;
 import net.neoforged.fml.ModContainer;
 import net.neoforged.fml.common.Mod;
 import net.neoforged.fml.event.lifecycle.FMLCommonSetupEvent;
 import net.neoforged.neoforge.common.NeoForge;
 import net.neoforged.neoforge.event.AddReloadListenerEvent;
+import net.neoforged.neoforge.event.level.LevelEvent;
+import net.neoforged.neoforge.event.server.ServerStoppedEvent;
 import org.slf4j.Logger;
 
 @Mod(BiocomputerMaidBridge.MOD_ID)
@@ -39,6 +42,8 @@ public class BiocomputerMaidBridge {
 
         NeoForge.EVENT_BUS.register(new MaidEventHandler());
         NeoForge.EVENT_BUS.addListener(this::onAddReloadListeners);
+        NeoForge.EVENT_BUS.addListener(this::onLevelUnload);
+        NeoForge.EVENT_BUS.addListener(this::onServerStopped);
 
         LOGGER.info("Biocomputer Maid Bridge initialized.");
     }
@@ -56,5 +61,15 @@ public class BiocomputerMaidBridge {
     private void onAddReloadListeners(AddReloadListenerEvent event) {
         // 第三方车万女仆附属任务 JSON 扩展加载器
         event.addListener(new MaidBridgeTaskLoader());
+    }
+
+    private void onLevelUnload(LevelEvent.Unload event) {
+        if (event.getLevel() instanceof ServerLevel sl) {
+            BridgeComputerOperations.clearOptionsForLevel(sl.dimension().location());
+        }
+    }
+
+    private void onServerStopped(ServerStoppedEvent event) {
+        BridgeComputerOperations.clearAllOptions();
     }
 }

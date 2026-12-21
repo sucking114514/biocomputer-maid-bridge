@@ -756,7 +756,16 @@ public class MaidRestStationBlockEntity extends BlockEntity implements MenuProvi
         return recalled;
     }
 
+    public boolean isMaidBound(@Nullable UUID maidUuid) {
+        if (maidUuid == null) return false;
+        for (BoundMaidEntry e : boundMaids) {
+            if (e.maidUuid.equals(maidUuid)) return true;
+        }
+        return false;
+    }
+
     public void recallSingleMaid(ServerLevel level, UUID maidUuid) {
+        if (!isMaidBound(maidUuid)) return;
         Entity e = level.getEntity(maidUuid);
         if (e instanceof EntityMaid maid) {
             MaidTerminalData data = maid.getOrCreateData(MaidBridgeExtension.TERMINAL_DATA_KEY, new MaidTerminalData());

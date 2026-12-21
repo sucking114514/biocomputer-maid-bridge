@@ -2,8 +2,8 @@
 
 > A zero-Mixin **Minecraft 1.21.1 NeoForge** bridge mod connecting **Create: Biotech** Biocomputers, **Create 6.0**, and **Touhou Little Maid** — dispatch maids via Scratch-style Biocomputer programs through a **2×1×2 Maid Rest Station**!
 
-[![Minecraft](https://img.shields.io/badge/Minecraft-1.21.1-brightgreen)]()
-[![Loader](https://img.shields.io/badge/Loader-NeoForge%2021.1+-orange)]()
+![Minecraft](https://img.shields.io/badge/Minecraft-1.21.1-brightgreen)
+![Loader](https://img.shields.io/badge/Loader-NeoForge%2021.1+-orange)
 [![License](https://img.shields.io/badge/License-MIT-blue)](LICENSE)
 
 ---
@@ -87,13 +87,14 @@
 
 ## 从源码构建 / Building from Source
 
-1. 安装 **JDK 21** 与 **Gradle 8.11+**。
+1. 安装 **JDK 21**。
 2. 按 [`libs/README.md`](libs/README.md) 说明，将 Create 6.0、Create: Biotech 2.x、Touhou Little Maid 1.5.x 以及 Create 内嵌的 Flywheel / Ponder / Registrate JAR 放入 `libs/` 目录。
 3. 在项目根目录执行：
    ```bash
-   gradle build
+   ./gradlew build
    ```
-4. 编译产物位于 `build/libs/biocomputer_maid_bridge-1.0.0.jar`。
+   （Windows 可执行 `gradlew.bat build`）
+4. 编译产物位于 `build/libs/biocomputer_maid_bridge-1.0.1.jar`。
 
 ---
 

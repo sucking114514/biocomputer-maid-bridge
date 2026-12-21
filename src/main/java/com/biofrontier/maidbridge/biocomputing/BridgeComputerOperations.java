@@ -55,6 +55,15 @@ public final class BridgeComputerOperations {
         return COMPUTER_OPTIONS.computeIfAbsent(key, k -> new DispatchOptions());
     }
 
+    public static void clearOptionsForLevel(ResourceLocation dimensionId) {
+        String prefix = dimensionId.toString() + "@";
+        COMPUTER_OPTIONS.keySet().removeIf(k -> k.startsWith(prefix));
+    }
+
+    public static void clearAllOptions() {
+        COMPUTER_OPTIONS.clear();
+    }
+
     public static synchronized void registerAll() {
         if (registered) return;
         registered = true;

@@ -75,7 +75,7 @@ public final class StationSyncPayloads {
         }
     }
 
-    /** S2C：服务端下发休息站完整状态快照，刷新打开中的 4 标签页界面 */
+    /** S2C：服务端下发休息站完整状态快照，刷新打开中的 5 标签页界面 */
     public record StationSnapshotPayload(BlockPos stationPos, CompoundTag snapshot) implements CustomPacketPayload {
         public static final Type<StationSnapshotPayload> TYPE = new Type<>(
             ResourceLocation.fromNamespaceAndPath(BiocomputerMaidBridge.MOD_ID, "station_snapshot")
@@ -118,6 +118,7 @@ public final class StationSyncPayloads {
             if (!(ctx.player() instanceof ServerPlayer sp)) return;
             if (!(sp.level() instanceof ServerLevel level)) return;
             BlockPos pos = payload.stationPos();
+            if (!(sp.containerMenu instanceof MaidRestStationMenu openMenu) || !openMenu.getStationPos().equals(pos)) return;
             if (!level.isLoaded(pos) || sp.distanceToSqr(pos.getX() + 0.5, pos.getY() + 0.5, pos.getZ() + 0.5) > 100.0) return;
             if (!(level.getBlockEntity(pos) instanceof MaidRestStationBlockEntity be)) return;
             if (!be.canOperatorAccess(sp.getUUID())) return;
@@ -132,7 +133,7 @@ public final class StationSyncPayloads {
                 case CYCLE_POLICY -> be.setDispatchPolicy(be.getDispatchPolicy().next());
                 case MOVE_MAID_UP -> { if (parsedUuid != null) be.moveMaidOrder(parsedUuid, -1); }
                 case MOVE_MAID_DOWN -> { if (parsedUuid != null) be.moveMaidOrder(parsedUuid, 1); }
-                case RECALL_MAID -> { if (parsedUuid != null) be.recallSingleMaid(level, parsedUuid); }
+                case RECALL_MAID -> { if (parsedUuid != null && be.isMaidBound(parsedUuid)) be.recallSingleMaid(level, parsedUuid); }
                 case RECALL_ALL -> be.recallMaids(level, "");
                 case CLEAR_ALERT -> be.setAlertState(level, AlertState.NONE, "");
                 case SET_IO_TAG -> be.setIoTag(payload.intArg(), payload.strArg());
@@ -147,9 +148,9 @@ public final class StationSyncPayloads {
                     }
                 }
                 case OPEN_MAID_INV -> {
-                    if (parsedUuid != null) {
+                    if (parsedUuid != null && be.isMaidBound(parsedUuid)) {
                         Entity e = level.getEntity(parsedUuid);
-                        if (e instanceof EntityMaid maid && maid.isAlive()) {
+                        if (e instanceof EntityMaid maid && maid.isAlive() && (maid.isOwnedBy(sp) || sp.hasPermissions(2))) {
                             maid.openMaidGui(sp);
                             return; // 已切到女仆背包界面，无需再发休息站快照
                         }
