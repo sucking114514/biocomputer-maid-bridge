@@ -1,0 +1,21 @@
+{
+  "category": "biocomputer_maid_bridge:maid_dispatch",
+  "library": "create_biotech:core",
+  "order": 140,
+  "name": {
+    "translate": "biocomputer_maid_bridge.biocomputing.palette.station_queue_size"
+  },
+  "label": {
+    "translate": "biocomputer_maid_bridge.biocomputing.block.station_queue_size"
+  },
+  "shape": "reporter",
+  "result": "number",
+  "operation": "biocomputer_maid_bridge:station_queue_size",
+  "inputs": [
+    {
+      "id": "station",
+      "type": "text",
+      "default": "默认休息站"
+    }
+  ]
+}

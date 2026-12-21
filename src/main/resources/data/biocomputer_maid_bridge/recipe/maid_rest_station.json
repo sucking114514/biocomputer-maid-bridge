@@ -1,0 +1,32 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "pattern": [
+    "CDB",
+    "SRS",
+    "PPP"
+  ],
+  "key": {
+    "C": {
+      "item": "create:cuckoo_clock"
+    },
+    "D": {
+      "item": "create:display_board"
+    },
+    "B": {
+      "item": "create:brass_sheet"
+    },
+    "S": {
+      "item": "create:brass_casing"
+    },
+    "R": {
+      "item": "minecraft:redstone"
+    },
+    "P": {
+      "item": "minecraft:cherry_planks"
+    }
+  },
+  "result": {
+    "id": "biocomputer_maid_bridge:maid_rest_station",
+    "count": 1
+  }
+}

@@ -1,0 +1,196 @@
+{
+  "variants": {
+    "alert=none,facing=north,part=bottom_left": {
+      "model": "biocomputer_maid_bridge:block/maid_rest_station_bottom_left",
+      "y": 180
+    },
+    "alert=full,facing=north,part=bottom_left": {
+      "model": "biocomputer_maid_bridge:block/maid_rest_station_bottom_left",
+      "y": 180
+    },
+    "alert=unreachable,facing=north,part=bottom_left": {
+      "model": "biocomputer_maid_bridge:block/maid_rest_station_bottom_left",
+      "y": 180
+    },
+    "alert=none,facing=north,part=bottom_right": {
+      "model": "biocomputer_maid_bridge:block/maid_rest_station_bottom_right",
+      "y": 180
+    },
+    "alert=full,facing=north,part=bottom_right": {
+      "model": "biocomputer_maid_bridge:block/maid_rest_station_bottom_right",
+      "y": 180
+    },
+    "alert=unreachable,facing=north,part=bottom_right": {
+      "model": "biocomputer_maid_bridge:block/maid_rest_station_bottom_right",
+      "y": 180
+    },
+    "alert=none,facing=north,part=top_left": {
+      "model": "biocomputer_maid_bridge:block/maid_rest_station_top_left",
+      "y": 180
+    },
+    "alert=full,facing=north,part=top_left": {
+      "model": "biocomputer_maid_bridge:block/maid_rest_station_top_left",
+      "y": 180
+    },
+    "alert=unreachable,facing=north,part=top_left": {
+      "model": "biocomputer_maid_bridge:block/maid_rest_station_top_left",
+      "y": 180
+    },
+    "alert=none,facing=north,part=top_right": {
+      "model": "biocomputer_maid_bridge:block/maid_rest_station_top_right_none",
+      "y": 180
+    },
+    "alert=full,facing=north,part=top_right": {
+      "model": "biocomputer_maid_bridge:block/maid_rest_station_top_right_full",
+      "y": 180
+    },
+    "alert=unreachable,facing=north,part=top_right": {
+      "model": "biocomputer_maid_bridge:block/maid_rest_station_top_right_unreachable",
+      "y": 180
+    },
+    "alert=none,facing=south,part=bottom_left": {
+      "model": "biocomputer_maid_bridge:block/maid_rest_station_bottom_left",
+      "y": 0
+    },
+    "alert=full,facing=south,part=bottom_left": {
+      "model": "biocomputer_maid_bridge:block/maid_rest_station_bottom_left",
+      "y": 0
+    },
+    "alert=unreachable,facing=south,part=bottom_left": {
+      "model": "biocomputer_maid_bridge:block/maid_rest_station_bottom_left",
+      "y": 0
+    },
+    "alert=none,facing=south,part=bottom_right": {
+      "model": "biocomputer_maid_bridge:block/maid_rest_station_bottom_right",
+      "y": 0
+    },
+    "alert=full,facing=south,part=bottom_right": {
+      "model": "biocomputer_maid_bridge:block/maid_rest_station_bottom_right",
+      "y": 0
+    },
+    "alert=unreachable,facing=south,part=bottom_right": {
+      "model": "biocomputer_maid_bridge:block/maid_rest_station_bottom_right",
+      "y": 0
+    },
+    "alert=none,facing=south,part=top_left": {
+      "model": "biocomputer_maid_bridge:block/maid_rest_station_top_left",
+      "y": 0
+    },
+    "alert=full,facing=south,part=top_left": {
+      "model": "biocomputer_maid_bridge:block/maid_rest_station_top_left",
+      "y": 0
+    },
+    "alert=unreachable,facing=south,part=top_left": {
+      "model": "biocomputer_maid_bridge:block/maid_rest_station_top_left",
+      "y": 0
+    },
+    "alert=none,facing=south,part=top_right": {
+      "model": "biocomputer_maid_bridge:block/maid_rest_station_top_right_none",
+      "y": 0
+    },
+    "alert=full,facing=south,part=top_right": {
+      "model": "biocomputer_maid_bridge:block/maid_rest_station_top_right_full",
+      "y": 0
+    },
+    "alert=unreachable,facing=south,part=top_right": {
+      "model": "biocomputer_maid_bridge:block/maid_rest_station_top_right_unreachable",
+      "y": 0
+    },
+    "alert=none,facing=east,part=bottom_left": {
+      "model": "biocomputer_maid_bridge:block/maid_rest_station_bottom_left",
+      "y": 270
+    },
+    "alert=full,facing=east,part=bottom_left": {
+      "model": "biocomputer_maid_bridge:block/maid_rest_station_bottom_left",
+      "y": 270
+    },
+    "alert=unreachable,facing=east,part=bottom_left": {
+      "model": "biocomputer_maid_bridge:block/maid_rest_station_bottom_left",
+      "y": 270
+    },
+    "alert=none,facing=east,part=bottom_right": {
+      "model": "biocomputer_maid_bridge:block/maid_rest_station_bottom_right",
+      "y": 270
+    },
+    "alert=full,facing=east,part=bottom_right": {
+      "model": "biocomputer_maid_bridge:block/maid_rest_station_bottom_right",
+      "y": 270
+    },
+    "alert=unreachable,facing=east,part=bottom_right": {
+      "model": "biocomputer_maid_bridge:block/maid_rest_station_bottom_right",
+      "y": 270
+    },
+    "alert=none,facing=east,part=top_left": {
+      "model": "biocomputer_maid_bridge:block/maid_rest_station_top_left",
+      "y": 270
+    },
+    "alert=full,facing=east,part=top_left": {
+      "model": "biocomputer_maid_bridge:block/maid_rest_station_top_left",
+      "y": 270
+    },
+    "alert=unreachable,facing=east,part=top_left": {
+      "model": "biocomputer_maid_bridge:block/maid_rest_station_top_left",
+      "y": 270
+    },
+    "alert=none,facing=east,part=top_right": {
+      "model": "biocomputer_maid_bridge:block/maid_rest_station_top_right_none",
+      "y": 270
+    },
+    "alert=full,facing=east,part=top_right": {
+      "model": "biocomputer_maid_bridge:block/maid_rest_station_top_right_full",
+      "y": 270
+    },
+    "alert=unreachable,facing=east,part=top_right": {
+      "model": "biocomputer_maid_bridge:block/maid_rest_station_top_right_unreachable",
+      "y": 270
+    },
+    "alert=none,facing=west,part=bottom_left": {
+      "model": "biocomputer_maid_bridge:block/maid_rest_station_bottom_left",
+      "y": 90
+    },
+    "alert=full,facing=west,part=bottom_left": {
+      "model": "biocomputer_maid_bridge:block/maid_rest_station_bottom_left",
+      "y": 90
+    },
+    "alert=unreachable,facing=west,part=bottom_left": {
+      "model": "biocomputer_maid_bridge:block/maid_rest_station_bottom_left",
+      "y": 90
+    },
+    "alert=none,facing=west,part=bottom_right": {
+      "model": "biocomputer_maid_bridge:block/maid_rest_station_bottom_right",
+      "y": 90
+    },
+    "alert=full,facing=west,part=bottom_right": {
+      "model": "biocomputer_maid_bridge:block/maid_rest_station_bottom_right",
+      "y": 90
+    },
+    "alert=unreachable,facing=west,part=bottom_right": {
+      "model": "biocomputer_maid_bridge:block/maid_rest_station_bottom_right",
+      "y": 90
+    },
+    "alert=none,facing=west,part=top_left": {
+      "model": "biocomputer_maid_bridge:block/maid_rest_station_top_left",
+      "y": 90
+    },
+    "alert=full,facing=west,part=top_left": {
+      "model": "biocomputer_maid_bridge:block/maid_rest_station_top_left",
+      "y": 90
+    },
+    "alert=unreachable,facing=west,part=top_left": {
+      "model": "biocomputer_maid_bridge:block/maid_rest_station_top_left",
+      "y": 90
+    },
+    "alert=none,facing=west,part=top_right": {
+      "model": "biocomputer_maid_bridge:block/maid_rest_station_top_right_none",
+      "y": 90
+    },
+    "alert=full,facing=west,part=top_right": {
+      "model": "biocomputer_maid_bridge:block/maid_rest_station_top_right_full",
+      "y": 90
+    },
+    "alert=unreachable,facing=west,part=top_right": {
+      "model": "biocomputer_maid_bridge:block/maid_rest_station_top_right_unreachable",
+      "y": 90
+    }
+  }
+}

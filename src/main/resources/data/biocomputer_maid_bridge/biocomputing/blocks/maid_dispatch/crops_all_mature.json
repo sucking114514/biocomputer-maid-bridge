@@ -1,0 +1,25 @@
+{
+  "category": "biocomputer_maid_bridge:maid_dispatch",
+  "library": "create_biotech:core",
+  "order": 110,
+  "name": {
+    "translate": "biocomputer_maid_bridge.biocomputing.palette.crops_all_mature"
+  },
+  "label": {
+    "translate": "biocomputer_maid_bridge.biocomputing.block.crops_all_mature"
+  },
+  "shape": "boolean",
+  "operation": "biocomputer_maid_bridge:crops_all_mature",
+  "inputs": [
+    {
+      "id": "pos",
+      "type": "text",
+      "default": "~0,~0,~0"
+    },
+    {
+      "id": "radius",
+      "type": "number",
+      "default": 6
+    }
+  ]
+}

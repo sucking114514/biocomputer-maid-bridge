@@ -1,0 +1,28 @@
+{
+  "type": "minecraft:block",
+  "pools": [
+    {
+      "rolls": 1,
+      "entries": [
+        {
+          "type": "minecraft:item",
+          "name": "biocomputer_maid_bridge:maid_rest_station",
+          "conditions": [
+            {
+              "condition": "minecraft:block_state_property",
+              "block": "biocomputer_maid_bridge:maid_rest_station",
+              "properties": {
+                "part": "bottom_left"
+              }
+            }
+          ]
+        }
+      ],
+      "conditions": [
+        {
+          "condition": "minecraft:survives_explosion"
+        }
+      ]
+    }
+  ]
+}

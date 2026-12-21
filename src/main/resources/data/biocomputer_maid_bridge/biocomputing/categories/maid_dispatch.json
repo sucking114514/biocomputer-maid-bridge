@@ -1,0 +1,11 @@
+{
+  "name": {
+    "translate": "biocomputer_maid_bridge.biocomputing.category.maid_dispatch"
+  },
+  "short_name": {
+    "translate": "biocomputer_maid_bridge.biocomputing.category.maid_dispatch.short"
+  },
+  "icon": "touhou_little_maid:hakurei_gohei",
+  "color": "#B86B82",
+  "order": 850
+}

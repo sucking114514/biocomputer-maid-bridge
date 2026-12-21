@@ -1,0 +1,30 @@
+{
+  "category": "biocomputer_maid_bridge:maid_dispatch",
+  "library": "create_biotech:core",
+  "order": 20,
+  "name": {
+    "translate": "biocomputer_maid_bridge.biocomputing.palette.dispatch_external_task"
+  },
+  "label": {
+    "translate": "biocomputer_maid_bridge.biocomputing.block.dispatch_external_task"
+  },
+  "shape": "command",
+  "operation": "biocomputer_maid_bridge:dispatch_external_task",
+  "inputs": [
+    {
+      "id": "station",
+      "type": "text",
+      "default": "默认休息站"
+    },
+    {
+      "id": "pos",
+      "type": "text",
+      "default": "~0,~0,~0"
+    },
+    {
+      "id": "task_id",
+      "type": "text",
+      "default": "farm"
+    }
+  ]
+}

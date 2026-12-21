@@ -1,0 +1,225 @@
+{
+  "category": "biocomputer_maid_bridge:maid_dispatch",
+  "library": "create_biotech:core",
+  "order": 10,
+  "name": {
+    "translate": "biocomputer_maid_bridge.biocomputing.palette.dispatch_task"
+  },
+  "label": {
+    "translate": "biocomputer_maid_bridge.biocomputing.block.dispatch_task"
+  },
+  "shape": "command",
+  "operation": "biocomputer_maid_bridge:dispatch_task",
+  "inputs": [
+    {
+      "id": "station",
+      "type": "text",
+      "default": "默认休息站"
+    },
+    {
+      "id": "pos",
+      "type": "text",
+      "default": "~0,~0,~0"
+    }
+  ],
+  "modes": [
+    {
+      "id": "farm",
+      "caption": {
+        "translate": "biocomputer_maid_bridge.biocomputing.mode.farm"
+      },
+      "parameters": {
+        "mode": "farm"
+      }
+    },
+    {
+      "id": "melon",
+      "caption": {
+        "translate": "biocomputer_maid_bridge.biocomputing.mode.melon"
+      },
+      "parameters": {
+        "mode": "melon"
+      }
+    },
+    {
+      "id": "sugar_cane",
+      "caption": {
+        "translate": "biocomputer_maid_bridge.biocomputing.mode.sugar_cane"
+      },
+      "parameters": {
+        "mode": "sugar_cane"
+      }
+    },
+    {
+      "id": "cocoa",
+      "caption": {
+        "translate": "biocomputer_maid_bridge.biocomputing.mode.cocoa"
+      },
+      "parameters": {
+        "mode": "cocoa"
+      }
+    },
+    {
+      "id": "grass",
+      "caption": {
+        "translate": "biocomputer_maid_bridge.biocomputing.mode.grass"
+      },
+      "parameters": {
+        "mode": "grass"
+      }
+    },
+    {
+      "id": "snow",
+      "caption": {
+        "translate": "biocomputer_maid_bridge.biocomputing.mode.snow"
+      },
+      "parameters": {
+        "mode": "snow"
+      }
+    },
+    {
+      "id": "shears",
+      "caption": {
+        "translate": "biocomputer_maid_bridge.biocomputing.mode.shears"
+      },
+      "parameters": {
+        "mode": "shears"
+      }
+    },
+    {
+      "id": "milk",
+      "caption": {
+        "translate": "biocomputer_maid_bridge.biocomputing.mode.milk"
+      },
+      "parameters": {
+        "mode": "milk"
+      }
+    },
+    {
+      "id": "feed_animal",
+      "caption": {
+        "translate": "biocomputer_maid_bridge.biocomputing.mode.feed_animal"
+      },
+      "parameters": {
+        "mode": "feed_animal"
+      }
+    },
+    {
+      "id": "honey",
+      "caption": {
+        "translate": "biocomputer_maid_bridge.biocomputing.mode.honey"
+      },
+      "parameters": {
+        "mode": "honey"
+      }
+    },
+    {
+      "id": "torch",
+      "caption": {
+        "translate": "biocomputer_maid_bridge.biocomputing.mode.torch"
+      },
+      "parameters": {
+        "mode": "torch"
+      }
+    },
+    {
+      "id": "extinguishing",
+      "caption": {
+        "translate": "biocomputer_maid_bridge.biocomputing.mode.extinguishing"
+      },
+      "parameters": {
+        "mode": "extinguishing"
+      }
+    },
+    {
+      "id": "cooking",
+      "caption": {
+        "translate": "biocomputer_maid_bridge.biocomputing.mode.cooking"
+      },
+      "parameters": {
+        "mode": "cooking"
+      }
+    },
+    {
+      "id": "berries_farm",
+      "caption": {
+        "translate": "biocomputer_maid_bridge.biocomputing.mode.berries_farm"
+      },
+      "parameters": {
+        "mode": "berries_farm"
+      }
+    },
+    {
+      "id": "fruit_farm",
+      "caption": {
+        "translate": "biocomputer_maid_bridge.biocomputing.mode.fruit_farm"
+      },
+      "parameters": {
+        "mode": "fruit_farm"
+      }
+    },
+    {
+      "id": "hand_crank",
+      "caption": {
+        "translate": "biocomputer_maid_bridge.biocomputing.mode.hand_crank"
+      },
+      "parameters": {
+        "mode": "hand_crank"
+      }
+    },
+    {
+      "id": "fishing",
+      "caption": {
+        "translate": "biocomputer_maid_bridge.biocomputing.mode.fishing"
+      },
+      "parameters": {
+        "mode": "fishing"
+      }
+    },
+    {
+      "id": "attack",
+      "caption": {
+        "translate": "biocomputer_maid_bridge.biocomputing.mode.attack"
+      },
+      "parameters": {
+        "mode": "attack"
+      }
+    },
+    {
+      "id": "ranged_attack",
+      "caption": {
+        "translate": "biocomputer_maid_bridge.biocomputing.mode.ranged_attack"
+      },
+      "parameters": {
+        "mode": "ranged_attack"
+      }
+    },
+    {
+      "id": "crossbow_attack",
+      "caption": {
+        "translate": "biocomputer_maid_bridge.biocomputing.mode.crossbow_attack"
+      },
+      "parameters": {
+        "mode": "crossbow_attack"
+      }
+    },
+    {
+      "id": "danmaku_attack",
+      "caption": {
+        "translate": "biocomputer_maid_bridge.biocomputing.mode.danmaku_attack"
+      },
+      "parameters": {
+        "mode": "danmaku_attack"
+      }
+    },
+    {
+      "id": "gun_attack",
+      "caption": {
+        "translate": "biocomputer_maid_bridge.biocomputing.mode.gun_attack"
+      },
+      "parameters": {
+        "mode": "gun_attack"
+      }
+    }
+  ]
+}

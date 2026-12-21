@@ -1,0 +1,22 @@
+# Gradle & Build Outputs
+.gradle/
+.gradle-tool/
+build/
+run/
+out/
+
+# Local third-party compileOnly JARs
+libs/*.jar
+
+# IDE & OS
+.idea/
+*.iml
+*.ipr
+*.iws
+.vscode/
+.settings/
+.classpath
+.project
+.DS_Store
+Thumbs.db
+*.log

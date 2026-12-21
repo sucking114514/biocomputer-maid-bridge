@@ -1,0 +1,30 @@
+{
+  "category": "biocomputer_maid_bridge:maid_dispatch",
+  "library": "create_biotech:core",
+  "order": 40,
+  "name": {
+    "translate": "biocomputer_maid_bridge.biocomputing.palette.dispatch_move"
+  },
+  "label": {
+    "translate": "biocomputer_maid_bridge.biocomputing.block.dispatch_move"
+  },
+  "shape": "command",
+  "operation": "biocomputer_maid_bridge:dispatch_move",
+  "inputs": [
+    {
+      "id": "station",
+      "type": "text",
+      "default": "默认休息站"
+    },
+    {
+      "id": "pos",
+      "type": "text",
+      "default": "~0,~0,~0"
+    },
+    {
+      "id": "stay",
+      "type": "number",
+      "default": 5
+    }
+  ]
+}

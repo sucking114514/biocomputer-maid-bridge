@@ -1,0 +1,49 @@
+{
+  "category": "biocomputer_maid_bridge:maid_dispatch",
+  "library": "create_biotech:core",
+  "order": 150,
+  "name": {
+    "translate": "biocomputer_maid_bridge.biocomputing.palette.station_has_alert"
+  },
+  "label": {
+    "translate": "biocomputer_maid_bridge.biocomputing.block.station_has_alert"
+  },
+  "shape": "boolean",
+  "operation": "biocomputer_maid_bridge:station_has_alert",
+  "inputs": [
+    {
+      "id": "station",
+      "type": "text",
+      "default": "默认休息站"
+    }
+  ],
+  "modes": [
+    {
+      "id": "any",
+      "caption": {
+        "translate": "biocomputer_maid_bridge.biocomputing.alert.any"
+      },
+      "parameters": {
+        "alert": "any"
+      }
+    },
+    {
+      "id": "full",
+      "caption": {
+        "translate": "biocomputer_maid_bridge.biocomputing.alert.full"
+      },
+      "parameters": {
+        "alert": "full"
+      }
+    },
+    {
+      "id": "unreachable",
+      "caption": {
+        "translate": "biocomputer_maid_bridge.biocomputing.alert.unreachable"
+      },
+      "parameters": {
+        "alert": "unreachable"
+      }
+    }
+  ]
+}

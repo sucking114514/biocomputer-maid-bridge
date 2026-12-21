@@ -1,0 +1,20 @@
+{
+  "category": "biocomputer_maid_bridge:maid_dispatch",
+  "library": "create_biotech:core",
+  "order": 26,
+  "name": {
+    "translate": "biocomputer_maid_bridge.biocomputing.palette.set_dispatch_io_tag"
+  },
+  "label": {
+    "translate": "biocomputer_maid_bridge.biocomputing.block.set_dispatch_io_tag"
+  },
+  "shape": "command",
+  "operation": "biocomputer_maid_bridge:set_dispatch_io_tag",
+  "inputs": [
+    {
+      "id": "io_tag",
+      "type": "text",
+      "default": ""
+    }
+  ]
+}

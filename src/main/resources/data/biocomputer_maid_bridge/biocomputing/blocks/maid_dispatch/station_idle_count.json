@@ -1,0 +1,21 @@
+{
+  "category": "biocomputer_maid_bridge:maid_dispatch",
+  "library": "create_biotech:core",
+  "order": 130,
+  "name": {
+    "translate": "biocomputer_maid_bridge.biocomputing.palette.station_idle_count"
+  },
+  "label": {
+    "translate": "biocomputer_maid_bridge.biocomputing.block.station_idle_count"
+  },
+  "shape": "reporter",
+  "result": "number",
+  "operation": "biocomputer_maid_bridge:station_idle_count",
+  "inputs": [
+    {
+      "id": "station",
+      "type": "text",
+      "default": "默认休息站"
+    }
+  ]
+}

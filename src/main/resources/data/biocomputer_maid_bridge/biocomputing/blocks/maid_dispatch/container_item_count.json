@@ -1,0 +1,25 @@
+{
+  "category": "biocomputer_maid_bridge:maid_dispatch",
+  "library": "create_biotech:core",
+  "order": 160,
+  "name": {
+    "translate": "biocomputer_maid_bridge.biocomputing.palette.container_item_count"
+  },
+  "label": {
+    "translate": "biocomputer_maid_bridge.biocomputing.block.container_item_count"
+  },
+  "shape": "reporter",
+  "result": "number",
+  "operation": "biocomputer_maid_bridge:container_item_count",
+  "inputs": [
+    {
+      "id": "pos",
+      "type": "text",
+      "default": "~0,~0,~0"
+    },
+    {
+      "id": "item",
+      "type": "item"
+    }
+  ]
+}

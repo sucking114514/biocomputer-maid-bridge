@@ -1,0 +1,25 @@
+{
+  "category": "biocomputer_maid_bridge:maid_dispatch",
+  "library": "create_biotech:core",
+  "order": 50,
+  "name": {
+    "translate": "biocomputer_maid_bridge.biocomputing.palette.recall_station"
+  },
+  "label": {
+    "translate": "biocomputer_maid_bridge.biocomputing.block.recall_station"
+  },
+  "shape": "command",
+  "operation": "biocomputer_maid_bridge:recall_station",
+  "inputs": [
+    {
+      "id": "station",
+      "type": "text",
+      "default": "默认休息站"
+    },
+    {
+      "id": "mode_filter",
+      "type": "text",
+      "default": ""
+    }
+  ]
+}

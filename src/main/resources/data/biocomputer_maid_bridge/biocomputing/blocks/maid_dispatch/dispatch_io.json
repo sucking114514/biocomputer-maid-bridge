@@ -1,0 +1,45 @@
+{
+  "category": "biocomputer_maid_bridge:maid_dispatch",
+  "library": "create_biotech:core",
+  "order": 30,
+  "name": {
+    "translate": "biocomputer_maid_bridge.biocomputing.palette.dispatch_io"
+  },
+  "label": {
+    "translate": "biocomputer_maid_bridge.biocomputing.block.dispatch_io"
+  },
+  "shape": "command",
+  "operation": "biocomputer_maid_bridge:dispatch_io",
+  "inputs": [
+    {
+      "id": "station",
+      "type": "text",
+      "default": "默认休息站"
+    },
+    {
+      "id": "io_tag",
+      "type": "text",
+      "default": ""
+    }
+  ],
+  "modes": [
+    {
+      "id": "deposit",
+      "caption": {
+        "translate": "biocomputer_maid_bridge.biocomputing.io.deposit"
+      },
+      "parameters": {
+        "action": "deposit"
+      }
+    },
+    {
+      "id": "withdraw",
+      "caption": {
+        "translate": "biocomputer_maid_bridge.biocomputing.io.withdraw"
+      },
+      "parameters": {
+        "action": "withdraw"
+      }
+    }
+  ]
+}
