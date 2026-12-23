@@ -1,0 +1,42 @@
+package com.biofrontier.maidbridge.client;
+
+import com.biofrontier.maidbridge.BiocomputerMaidBridge;
+import com.biofrontier.maidbridge.maid.BackpackCourierBinding;
+import com.github.tartaricacid.touhoulittlemaid.item.ItemWirelessIO;
+import net.minecraft.ChatFormatting;
+import net.minecraft.network.chat.Component;
+import net.minecraft.world.item.ItemStack;
+import net.neoforged.api.distmarker.Dist;
+import net.neoforged.bus.api.SubscribeEvent;
+import net.neoforged.fml.common.EventBusSubscriber;
+import net.neoforged.neoforge.event.entity.player.ItemTooltipEvent;
+
+/**
+ * 为已绑定精妙背包快递升级的「隙间」追加清晰的 Tooltip 说明。
+ */
+@EventBusSubscriber(modid = BiocomputerMaidBridge.MOD_ID, value = Dist.CLIENT)
+public final class CourierTooltipHandler {
+    private CourierTooltipHandler() {}
+
+    @SubscribeEvent
+    public static void onItemTooltip(ItemTooltipEvent event) {
+        ItemStack stack = event.getItemStack();
+        if (stack.isEmpty() || !(stack.getItem() instanceof ItemWirelessIO)) return;
+        BackpackCourierBinding binding = BackpackCourierBinding.get(stack);
+        if (binding == null) return;
+
+        String ownerPart = (binding.ownerName() == null || binding.ownerName().isBlank())
+            ? ""
+            : " (" + binding.ownerName() + ")";
+        event.getToolTip().add(
+            Component.translatable(
+                "tooltip.biocomputer_maid_bridge.wireless_io.courier_bound",
+                binding.displayBackpackLabel() + ownerPart
+            ).withStyle(ChatFormatting.AQUA)
+        );
+        event.getToolTip().add(
+            Component.translatable("tooltip.biocomputer_maid_bridge.wireless_io.courier_hint")
+                .withStyle(ChatFormatting.GRAY)
+        );
+    }
+}

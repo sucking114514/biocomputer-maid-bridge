@@ -1,0 +1,207 @@
+{
+  "name": "农林自动化总管",
+  "description": "自动巡检周围农田成熟即收割，同时响应「收割农田 / 剪羊毛 / 喂养动物 / 砍这片林子」手机指令",
+  "author": "官方精选",
+  "program": {
+    "format": "create_biotech.scratch",
+    "version": 7,
+    "commands": [
+      {
+        "op": "create_biotech:flow/startup",
+        "shape": "command",
+        "declaration": true,
+        "x": 20,
+        "y": 16,
+        "bodies": [
+          [
+            {
+              "op": "create_biotech:flow/forever",
+              "mode": "ticks",
+              "shape": "command",
+              "inputs": [
+                { "type": "number", "value": "10" }
+              ],
+              "bodies": [
+                [
+                  {
+                    "op": "create_biotech:flow/if",
+                    "shape": "command",
+                    "inputs": [
+                      {
+                        "op": "biocomputer_maid_bridge:maid_dispatch/crops_all_mature",
+                        "shape": "boolean",
+                        "inputs": [
+                          { "type": "text", "value": "~0,~0,~0" },
+                          { "type": "number", "value": "8" }
+                        ]
+                      }
+                    ],
+                    "bodies": [
+                      [
+                        {
+                          "op": "biocomputer_maid_bridge:maid_dispatch/dispatch_task",
+                          "mode": "farm",
+                          "shape": "command",
+                          "inputs": [
+                            { "type": "text", "value": "默认休息站" },
+                            { "type": "text", "value": "~0,~0,~0" }
+                          ]
+                        }
+                      ]
+                    ]
+                  },
+                  {
+                    "op": "create_biotech:flow/if",
+                    "shape": "command",
+                    "inputs": [
+                      {
+                        "op": "biocomputer_maid_bridge:maid_dispatch/wish_received",
+                        "shape": "boolean",
+                        "inputs": [
+                          { "type": "text", "value": "收割农田" }
+                        ]
+                      }
+                    ],
+                    "bodies": [
+                      [
+                        {
+                          "op": "biocomputer_maid_bridge:maid_dispatch/dispatch_task",
+                          "mode": "farm",
+                          "shape": "command",
+                          "inputs": [
+                            { "type": "text", "value": "默认休息站" },
+                            {
+                              "op": "biocomputer_maid_bridge:maid_dispatch/wish_area",
+                              "shape": "reporter"
+                            }
+                          ]
+                        },
+                        {
+                          "op": "biocomputer_maid_bridge:maid_dispatch/reply_phone",
+                          "shape": "command",
+                          "inputs": [
+                            { "type": "text", "value": "收到！已派农务女仆出发收割并补种~" }
+                          ]
+                        }
+                      ]
+                    ]
+                  },
+                  {
+                    "op": "create_biotech:flow/if",
+                    "shape": "command",
+                    "inputs": [
+                      {
+                        "op": "biocomputer_maid_bridge:maid_dispatch/wish_received",
+                        "shape": "boolean",
+                        "inputs": [
+                          { "type": "text", "value": "剪羊毛" }
+                        ]
+                      }
+                    ],
+                    "bodies": [
+                      [
+                        {
+                          "op": "biocomputer_maid_bridge:maid_dispatch/dispatch_task",
+                          "mode": "shears",
+                          "shape": "command",
+                          "inputs": [
+                            { "type": "text", "value": "默认休息站" },
+                            {
+                              "op": "biocomputer_maid_bridge:maid_dispatch/wish_area",
+                              "shape": "reporter"
+                            }
+                          ]
+                        },
+                        {
+                          "op": "biocomputer_maid_bridge:maid_dispatch/reply_phone",
+                          "shape": "command",
+                          "inputs": [
+                            { "type": "text", "value": "收到！已派女仆带着剪刀去牧场剪羊毛~" }
+                          ]
+                        }
+                      ]
+                    ]
+                  },
+                  {
+                    "op": "create_biotech:flow/if",
+                    "shape": "command",
+                    "inputs": [
+                      {
+                        "op": "biocomputer_maid_bridge:maid_dispatch/wish_received",
+                        "shape": "boolean",
+                        "inputs": [
+                          { "type": "text", "value": "喂养动物" }
+                        ]
+                      }
+                    ],
+                    "bodies": [
+                      [
+                        {
+                          "op": "biocomputer_maid_bridge:maid_dispatch/dispatch_task",
+                          "mode": "feed_animal",
+                          "shape": "command",
+                          "inputs": [
+                            { "type": "text", "value": "默认休息站" },
+                            {
+                              "op": "biocomputer_maid_bridge:maid_dispatch/wish_area",
+                              "shape": "reporter"
+                            }
+                          ]
+                        },
+                        {
+                          "op": "biocomputer_maid_bridge:maid_dispatch/reply_phone",
+                          "shape": "command",
+                          "inputs": [
+                            { "type": "text", "value": "收到！已派女仆前往牧场喂养动物~" }
+                          ]
+                        }
+                      ]
+                    ]
+                  },
+                  {
+                    "op": "create_biotech:flow/if",
+                    "shape": "command",
+                    "inputs": [
+                      {
+                        "op": "biocomputer_maid_bridge:maid_dispatch/wish_received",
+                        "shape": "boolean",
+                        "inputs": [
+                          { "type": "text", "value": "砍这片林子" }
+                        ]
+                      }
+                    ],
+                    "bodies": [
+                      [
+                        {
+                          "op": "biocomputer_maid_bridge:maid_dispatch/dispatch_hidden_job",
+                          "mode": "lumberjack",
+                          "shape": "command",
+                          "inputs": [
+                            { "type": "text", "value": "默认休息站" },
+                            {
+                              "op": "biocomputer_maid_bridge:maid_dispatch/wish_area",
+                              "shape": "reporter"
+                            }
+                          ]
+                        },
+                        {
+                          "op": "biocomputer_maid_bridge:maid_dispatch/reply_phone",
+                          "shape": "command",
+                          "inputs": [
+                            { "type": "text", "value": "收到！已派林务女仆砍树并补种树苗~" }
+                          ]
+                        }
+                      ]
+                    ]
+                  }
+                ]
+              ]
+            }
+          ]
+        ]
+      }
+    ],
+    "detachedStacks": [],
+    "detachedValues": []
+  }
+}

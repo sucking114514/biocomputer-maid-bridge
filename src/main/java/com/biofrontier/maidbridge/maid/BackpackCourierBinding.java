@@ -1,0 +1,96 @@
+package com.biofrontier.maidbridge.maid;
+
+import net.minecraft.core.component.DataComponents;
+import net.minecraft.nbt.CompoundTag;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.component.CustomData;
+import org.jetbrains.annotations.Nullable;
+
+import java.util.UUID;
+
+/**
+ * 车万女仆「隙间（ItemWirelessIO）」上的精妙背包跨维度快递绑定数据。
+ * 本类仅依赖原版 DataComponents.CUSTOM_DATA，不引用任何 Sophisticated Backpacks 类，
+ * 可在未安装精妙背包时安全加载。
+ */
+public record BackpackCourierBinding(
+    UUID backpackUuid,
+    String backpackName,
+    @Nullable UUID ownerUuid,
+    String ownerName,
+    String backpackItemId,
+    int inventorySlots,
+    int upgradeSlots
+) {
+    public static final String ROOT_KEY = "MaidBridgeCourierBackpack";
+
+    public static void bind(
+        ItemStack ioStack,
+        UUID backpackUuid,
+        String backpackName,
+        @Nullable UUID ownerUuid,
+        String ownerName,
+        String backpackItemId,
+        int inventorySlots,
+        int upgradeSlots
+    ) {
+        if (ioStack.isEmpty() || backpackUuid == null) return;
+        CompoundTag root = ioStack.getOrDefault(DataComponents.CUSTOM_DATA, CustomData.EMPTY).copyTag();
+        CompoundTag sub = new CompoundTag();
+        sub.putUUID("BackpackUuid", backpackUuid);
+        sub.putString("BackpackName", backpackName == null ? "" : backpackName);
+        if (ownerUuid != null) {
+            sub.putUUID("OwnerUuid", ownerUuid);
+        }
+        sub.putString("OwnerName", ownerName == null ? "" : ownerName);
+        sub.putString("BackpackItemId", backpackItemId == null ? "" : backpackItemId);
+        sub.putInt("InventorySlots", Math.max(9, inventorySlots));
+        sub.putInt("UpgradeSlots", Math.max(1, upgradeSlots));
+        root.put(ROOT_KEY, sub);
+        ioStack.set(DataComponents.CUSTOM_DATA, CustomData.of(root));
+    }
+
+    public static void unbind(ItemStack ioStack) {
+        if (ioStack.isEmpty()) return;
+        CustomData cd = ioStack.get(DataComponents.CUSTOM_DATA);
+        if (cd == null) return;
+        CompoundTag root = cd.copyTag();
+        if (!root.contains(ROOT_KEY)) return;
+        root.remove(ROOT_KEY);
+        if (root.isEmpty()) {
+            ioStack.remove(DataComponents.CUSTOM_DATA);
+        } else {
+            ioStack.set(DataComponents.CUSTOM_DATA, CustomData.of(root));
+        }
+    }
+
+    @Nullable
+    public static BackpackCourierBinding get(ItemStack ioStack) {
+        if (ioStack.isEmpty()) return null;
+        CustomData cd = ioStack.get(DataComponents.CUSTOM_DATA);
+        if (cd == null) return null;
+        CompoundTag root = cd.copyTag();
+        if (!root.contains(ROOT_KEY, CompoundTag.TAG_COMPOUND)) return null;
+        CompoundTag sub = root.getCompound(ROOT_KEY);
+        if (!sub.hasUUID("BackpackUuid")) return null;
+        UUID bpUuid = sub.getUUID("BackpackUuid");
+        UUID ownerUuid = sub.hasUUID("OwnerUuid") ? sub.getUUID("OwnerUuid") : null;
+        return new BackpackCourierBinding(
+            bpUuid,
+            sub.getString("BackpackName"),
+            ownerUuid,
+            sub.getString("OwnerName"),
+            sub.getString("BackpackItemId"),
+            Math.max(9, sub.getInt("InventorySlots")),
+            Math.max(1, sub.getInt("UpgradeSlots"))
+        );
+    }
+
+    public static boolean isBoundToBackpack(ItemStack ioStack) {
+        return get(ioStack) != null;
+    }
+
+    public String displayBackpackLabel() {
+        return (backpackName == null || backpackName.isBlank()) ? "精妙背包" : backpackName;
+    }
+}

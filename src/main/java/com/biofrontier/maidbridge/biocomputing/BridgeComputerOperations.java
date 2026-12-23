@@ -3,18 +3,27 @@ package com.biofrontier.maidbridge.biocomputing;
 import com.biofrontier.maidbridge.BiocomputerMaidBridge;
 import com.biofrontier.maidbridge.block.AlertState;
 import com.biofrontier.maidbridge.block.MaidRestStationBlockEntity;
+import com.biofrontier.maidbridge.data.OrderTracker;
 import com.biofrontier.maidbridge.data.StationRegistryData;
 import com.biofrontier.maidbridge.data.StationTaskOrder;
+import com.biofrontier.maidbridge.maid.WirelessIORouter;
+import com.biofrontier.maidbridge.maid.jobs.SchematicBuildManager;
+import com.biofrontier.maidbridge.phone.PhoneWishData;
 import com.nobodiiiii.createbiotech.api.biocomputing.ComputerOperations;
 import com.nobodiiiii.createbiotech.api.biocomputing.ComputerOperations.Context;
 import com.nobodiiiii.createbiotech.api.biocomputing.ComputerOperations.Type;
 import com.nobodiiiii.createbiotech.api.biocomputing.ComputerOperations.Value;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.core.registries.Registries;
+import net.minecraft.nbt.CompoundTag;
+import net.minecraft.resources.ResourceKey;
 import net.minecraft.resources.ResourceLocation;
+import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.CropBlock;
 import net.minecraft.world.level.block.NetherWartBlock;
@@ -26,7 +35,10 @@ import org.jetbrains.annotations.Nullable;
 
 import java.util.List;
 import java.util.Map;
+import java.util.Queue;
+import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ConcurrentLinkedQueue;
 
 /**
  * 向 Create: Biotech 能工智人官方 API（ComputerOperations）注册全部指令与传感积木。
@@ -44,9 +56,32 @@ public final class BridgeComputerOperations {
         int radius = 8;
         int durationSeconds = 0;
         String ioTag = "";
+        String itemId = "";
+        int itemCount = 0;
     }
 
     private static final Map<String, DispatchOptions> COMPUTER_OPTIONS = new ConcurrentHashMap<>();
+
+    /**
+     * 蓝图立项延迟队列：将磁盘读取 .nbt 与 SchematicPrinter 假世界扫描移出能工智人单刻执行预算，
+     * 彻底根除「机组单刻执行时间超限，程序已停止」报错。
+     */
+    private record PendingSchematicBuild(
+        ResourceKey<Level> dimension,
+        BlockPos computerPos,
+        String stationName,
+        String effectiveIoTag,
+        @Nullable UUID operator,
+        PhoneWishData.WishEnvelope wishEnv
+    ) {}
+
+    private static final int MAX_PENDING_SCHEMATIC_BUILDS = 32;
+    private static final Queue<PendingSchematicBuild> PENDING_SCHEMATIC_BUILDS = new ConcurrentLinkedQueue<>();
+
+    /** 农田扫描短时缓存（10 tick），防止大范围选区频繁巡检挤爆单刻预算 */
+    private record CropScanCacheEntry(long tick, int mature, int total) {}
+
+    private static final Map<String, CropScanCacheEntry> CROP_SCAN_CACHE = new ConcurrentHashMap<>();
 
     private BridgeComputerOperations() {}
 
@@ -58,10 +93,81 @@ public final class BridgeComputerOperations {
     public static void clearOptionsForLevel(ResourceLocation dimensionId) {
         String prefix = dimensionId.toString() + "@";
         COMPUTER_OPTIONS.keySet().removeIf(k -> k.startsWith(prefix));
+        CROP_SCAN_CACHE.keySet().removeIf(k -> k.startsWith(prefix));
     }
 
     public static void clearAllOptions() {
         COMPUTER_OPTIONS.clear();
+        PENDING_SCHEMATIC_BUILDS.clear();
+        CROP_SCAN_CACHE.clear();
+    }
+
+    /**
+     * 在 ServerTickEvent.Post 独立消费蓝图立项请求（不占用能工智人单刻执行预算）。
+     */
+    public static void flushPendingSchematicBuilds(MinecraftServer server) {
+        // 每刻最多立项 2 个蓝图，平滑分摊磁盘与假世界扫描耗时
+        int processed = 0;
+        while (processed < 2) {
+            PendingSchematicBuild req = PENDING_SCHEMATIC_BUILDS.poll();
+            if (req == null) break;
+            processed++;
+
+            ServerLevel level = server.getLevel(req.dimension());
+            if (level == null) continue;
+
+            PhoneWishData wishData = PhoneWishData.get(level);
+            PhoneWishData.WishEnvelope env = req.wishEnv();
+            String compKey = PhoneWishData.computerKey(level.dimension().location(), req.computerPos());
+
+            ItemStack schStack = ItemStack.parseOptional(level.registryAccess(), env.schematicStackTag());
+            if (schStack.isEmpty()) {
+                wishData.sendReplyToPhone(level, req.computerPos(), "能工智人", "蓝图物品解析失败，请确认背包里仍持有该机械动力蓝图。", true);
+                continue;
+            }
+
+            MaidRestStationBlockEntity station = StationRegistryData.get(level)
+                .pickBestStationForDispatch(level, req.stationName(), req.operator(), env.targetPos());
+            if (station == null) {
+                wishData.sendReplyToPhone(level, req.computerPos(), "能工智人", "未找到名为「" + req.stationName() + "」的可用女仆休息站！", true);
+                continue;
+            }
+
+            SchematicBuildManager.BuildSession session = SchematicBuildManager.createSession(
+                level, schStack, env.targetPos(), env.schematicFile()
+            );
+            if (session == null) {
+                wishData.sendReplyToPhone(level, req.computerPos(), "能工智人", "蓝图「" + env.schematicFile() + "」加载失败或该处已完全建好！", true);
+                continue;
+            }
+
+            StationTaskOrder baseOrder = new StationTaskOrder(
+                StationTaskOrder.OrderKind.BUILD_SCHEMATIC,
+                "build_schematic",
+                null,
+                env.targetPos(),
+                8,
+                0,
+                req.effectiveIoTag(),
+                req.operator(),
+                level.getGameTime(),
+                null,
+                env.boxMin(),
+                env.boxMax(),
+                env.schematicFile(),
+                0,
+                env.forcePreciousOverride(),
+                compKey,
+                env.senderUuid(),
+                session.jobId
+            );
+            int recruited = station.enqueueCollaborativeSchematicBuild(level, baseOrder, session.jobId);
+            wishData.sendReplyToPhone(
+                level, req.computerPos(), "【" + station.getStationName() + "】",
+                "蓝图「" + session.schematicName + "」已立项！共征召 " + recruited + " 名女仆开工（清场 " + session.clearTargets.size() + " 格，建 " + session.buildEntries.size() + " 格）",
+                false
+            );
+        }
     }
 
     public static synchronized void registerAll() {
@@ -113,9 +219,20 @@ public final class BridgeComputerOperations {
                     opts.durationSeconds,
                     opts.ioTag,
                     ctx.operator(),
-                    ctx.level().getGameTime()
+                    ctx.level().getGameTime(),
+                    OrderTracker.startBatch(PhoneWishData.computerKey(ctx.level().dimension().location(), ctx.position()), 1),
+                    area.explicitBox() ? area.minPos() : null,
+                    area.explicitBox() ? area.maxPos() : null,
+                    "",
+                    0,
+                    false,
+                    PhoneWishData.computerKey(ctx.level().dimension().location(), ctx.position()),
+                    ctx.operator(),
+                    null
                 );
-                station.enqueueOrder(ctx.level(), order);
+                if (!station.enqueueOrder(ctx.level(), order)) {
+                    OrderTracker.markWorkerDone(order.batchId(), OrderTracker.STATUS_FAILED);
+                }
             }
         );
 
@@ -145,9 +262,20 @@ public final class BridgeComputerOperations {
                     opts.durationSeconds,
                     opts.ioTag,
                     ctx.operator(),
-                    ctx.level().getGameTime()
+                    ctx.level().getGameTime(),
+                    OrderTracker.startBatch(PhoneWishData.computerKey(ctx.level().dimension().location(), ctx.position()), 1),
+                    area.explicitBox() ? area.minPos() : null,
+                    area.explicitBox() ? area.maxPos() : null,
+                    "",
+                    0,
+                    false,
+                    PhoneWishData.computerKey(ctx.level().dimension().location(), ctx.position()),
+                    ctx.operator(),
+                    null
                 );
-                station.enqueueOrder(ctx.level(), order);
+                if (!station.enqueueOrder(ctx.level(), order)) {
+                    OrderTracker.markWorkerDone(order.batchId(), OrderTracker.STATUS_FAILED);
+                }
             }
         );
 
@@ -178,9 +306,20 @@ public final class BridgeComputerOperations {
                     0,
                     ioTag,
                     ctx.operator(),
-                    ctx.level().getGameTime()
+                    ctx.level().getGameTime(),
+                    OrderTracker.startBatch(PhoneWishData.computerKey(ctx.level().dimension().location(), ctx.position()), 1),
+                    null,
+                    null,
+                    "",
+                    0,
+                    false,
+                    PhoneWishData.computerKey(ctx.level().dimension().location(), ctx.position()),
+                    ctx.operator(),
+                    null
                 );
-                station.enqueueOrder(ctx.level(), order);
+                if (!station.enqueueOrder(ctx.level(), order)) {
+                    OrderTracker.markWorkerDone(order.batchId(), OrderTracker.STATUS_FAILED);
+                }
             }
         );
 
@@ -208,9 +347,20 @@ public final class BridgeComputerOperations {
                     staySec,
                     "",
                     ctx.operator(),
-                    ctx.level().getGameTime()
+                    ctx.level().getGameTime(),
+                    OrderTracker.startBatch(PhoneWishData.computerKey(ctx.level().dimension().location(), ctx.position()), 1),
+                    null,
+                    null,
+                    "",
+                    0,
+                    false,
+                    PhoneWishData.computerKey(ctx.level().dimension().location(), ctx.position()),
+                    ctx.operator(),
+                    null
                 );
-                station.enqueueOrder(ctx.level(), order);
+                if (!station.enqueueOrder(ctx.level(), order)) {
+                    OrderTracker.markWorkerDone(order.batchId(), OrderTracker.STATUS_FAILED);
+                }
             }
         );
 
@@ -327,7 +477,7 @@ public final class BridgeComputerOperations {
                 ResourceLocation itemRl = ResourceLocation.tryParse(itemIdStr);
                 if (itemRl == null) return Value.number(0);
                 Item targetItem = BuiltInRegistries.ITEM.get(itemRl);
-                IItemHandler handler = ctx.level().getCapability(Capabilities.ItemHandler.BLOCK, pos, null);
+                IItemHandler handler = WirelessIORouter.getBlockItemHandler(ctx.level(), pos);
                 if (handler == null) return Value.number(0);
 
                 int total = 0;
@@ -349,13 +499,263 @@ public final class BridgeComputerOperations {
             ctx -> {
                 BlockPos pos = parseCoord(textAt(ctx, 0), ctx.position());
                 if (pos == null || !ctx.level().isLoaded(pos)) return Value.number(0);
-                IItemHandler handler = ctx.level().getCapability(Capabilities.ItemHandler.BLOCK, pos, null);
+                IItemHandler handler = WirelessIORouter.getBlockItemHandler(ctx.level(), pos);
                 if (handler == null) return Value.number(0);
                 int free = 0;
                 for (int i = 0; i < handler.getSlots(); i++) {
                     if (handler.getStackInSlot(i).isEmpty()) free++;
                 }
                 return Value.number(free);
+            }
+        );
+
+        // ==================== Progravity OS 手机愿望积木 ====================
+
+        // 13. 收到手机愿望（BOOLEAN：同时自动把该愿望名注册到手机快捷指令按钮栏）
+        ComputerOperations.registerReporter(
+            id("wish_received"),
+            List.of(Type.TEXT),
+            Type.BOOLEAN,
+            ctx -> {
+                String wishName = textAt(ctx, 0);
+                boolean hit = PhoneWishData.get(ctx.level()).pollMatchingWish(ctx.level(), ctx.position(), wishName);
+                return Value.bool(hit);
+            }
+        );
+
+        // 14. 向手机聊天窗口发送回复消息（触发客户端村民“哼~”提示音）
+        ComputerOperations.registerCommand(
+            id("reply_phone"),
+            List.of(Type.TEXT),
+            ctx -> {
+                String msg = textAt(ctx, 0);
+                if (!msg.isBlank()) {
+                    PhoneWishData.get(ctx.level()).sendReplyToPhone(ctx.level(), ctx.position(), "能工智人", msg);
+                }
+            }
+        );
+
+        // 15. 最新愿望选区（若附带选区返回 "x1,y1,z1~x2,y2,z2"，否则返回 "x,y,z"）
+        ComputerOperations.registerReporter(
+            id("wish_area"),
+            List.of(),
+            Type.TEXT,
+            ctx -> {
+                PhoneWishData.WishEnvelope env = PhoneWishData.get(ctx.level())
+                    .getActiveWish(ctx.level().dimension().location(), ctx.position());
+                return Value.text(env != null ? env.areaString() : "~0,~0,~0");
+            }
+        );
+
+        // 16. 最新愿望中心坐标（"x,y,z"）
+        ComputerOperations.registerReporter(
+            id("wish_pos"),
+            List.of(),
+            Type.TEXT,
+            ctx -> {
+                PhoneWishData.WishEnvelope env = PhoneWishData.get(ctx.level())
+                    .getActiveWish(ctx.level().dimension().location(), ctx.position());
+                return Value.text(env != null ? env.posString() : "~0,~0,~0");
+            }
+        );
+
+        // 17. 最新愿望发起人玩家名
+        ComputerOperations.registerReporter(
+            id("wish_sender"),
+            List.of(),
+            Type.TEXT,
+            ctx -> {
+                PhoneWishData.WishEnvelope env = PhoneWishData.get(ctx.level())
+                    .getActiveWish(ctx.level().dimension().location(), ctx.position());
+                return Value.text(env != null ? env.senderName() : "");
+            }
+        );
+
+        // 18. 最新愿望附带蓝图名称
+        ComputerOperations.registerReporter(
+            id("wish_schematic"),
+            List.of(),
+            Type.TEXT,
+            ctx -> {
+                PhoneWishData.WishEnvelope env = PhoneWishData.get(ctx.level())
+                    .getActiveWish(ctx.level().dimension().location(), ctx.position());
+                return Value.text(env != null ? env.schematicFile() : "");
+            }
+        );
+
+        // 19. 最新愿望附带物品 ID
+        ComputerOperations.registerReporter(
+            id("wish_item"),
+            List.of(),
+            Type.TEXT,
+            ctx -> {
+                PhoneWishData.WishEnvelope env = PhoneWishData.get(ctx.level())
+                    .getActiveWish(ctx.level().dimension().location(), ctx.position());
+                return Value.text(env != null ? env.itemId() : "");
+            }
+        );
+
+        // 20. 最新愿望附带物品数量
+        ComputerOperations.registerReporter(
+            id("wish_count"),
+            List.of(),
+            Type.NUMBER,
+            ctx -> {
+                PhoneWishData.WishEnvelope env = PhoneWishData.get(ctx.level())
+                    .getActiveWish(ctx.level().dimension().location(), ctx.position());
+                return Value.number(env != null ? env.itemCount() : 0);
+            }
+        );
+
+        // ==================== M2：派单追踪 & 五大隐藏工程工种积木 ====================
+
+        // 21. 上一次派单是否已完成（BOOLEAN：完美配合「等待直到 <上一次派单已完成> → 向手机回复」）
+        ComputerOperations.registerReporter(
+            id("last_order_done"),
+            List.of(),
+            Type.BOOLEAN,
+            ctx -> {
+                String compKey = PhoneWishData.computerKey(ctx.level().dimension().location(), ctx.position());
+                return Value.bool(OrderTracker.isLastOrderDone(compKey));
+            }
+        );
+
+        // 22. 上一次派单结果（TEXT："空闲" / "进行中" / "完成" / "失败" / "召回"）
+        ComputerOperations.registerReporter(
+            id("last_order_status"),
+            List.of(),
+            Type.TEXT,
+            ctx -> {
+                String compKey = PhoneWishData.computerKey(ctx.level().dimension().location(), ctx.position());
+                return Value.text(OrderTracker.getLastOrderStatus(compKey));
+            }
+        );
+
+        // 23. 设置本机工程派单目标物品与数量（使用 Type.ITEM，支持从能工智人右下角物品栏直接拖拽物品！）
+        ComputerOperations.registerCommand(
+            id("set_dispatch_item"),
+            List.of(Type.ITEM, Type.NUMBER),
+            ctx -> {
+                DispatchOptions opts = optionsOf(ctx);
+                opts.itemId = textAt(ctx, 0);
+                opts.itemCount = Math.max(0, (int) Math.round(numAt(ctx, 1, 0)));
+            }
+        );
+
+        // 24. 派遣女仆按手机愿望附带的机械动力蓝图协作建造（征召半数空闲女仆，最低 1 名）
+        // inputs: [stationName, ioTag]
+        // 注意：此处仅做轻量参数校验并入延迟队列，真正的 .nbt 读取与 SchematicPrinter 扫描放到 ServerTickEvent.Post，
+        // 避免在 Create: Biotech 严苛的单刻执行时间预算内超限停机！
+        ComputerOperations.registerCommand(
+            id("dispatch_build_schematic"),
+            List.of(Type.TEXT, Type.TEXT),
+            ctx -> {
+                String stationName = textAt(ctx, 0);
+                String ioTag = textAt(ctx, 1);
+                if (stationName.isBlank()) return;
+
+                PhoneWishData wishData = PhoneWishData.get(ctx.level());
+                PhoneWishData.WishEnvelope env = wishData.getActiveWish(ctx.level().dimension().location(), ctx.position());
+                if (env == null || env.schematicStackTag() == null || env.schematicStackTag().isEmpty()) {
+                    wishData.sendReplyToPhone(ctx.level(), ctx.position(), "能工智人", "未附带有效的机械动力蓝图！请在手机底部附件栏选好蓝图后再发愿望。", true);
+                    return;
+                }
+
+                String effectiveTag = !ioTag.isBlank() ? ioTag : optionsOf(ctx).ioTag;
+                BlockPos compPos = ctx.position().immutable();
+                for (PendingSchematicBuild existing : PENDING_SCHEMATIC_BUILDS) {
+                    if (existing.dimension().equals(ctx.level().dimension()) && existing.computerPos().equals(compPos)) {
+                        return;
+                    }
+                }
+                if (PENDING_SCHEMATIC_BUILDS.size() >= MAX_PENDING_SCHEMATIC_BUILDS) {
+                    wishData.sendReplyToPhone(ctx.level(), ctx.position(), "能工智人", "蓝图立项队列已满，请稍后再试！", true);
+                    return;
+                }
+                PENDING_SCHEMATIC_BUILDS.offer(new PendingSchematicBuild(
+                    ctx.level().dimension(),
+                    compPos,
+                    stationName,
+                    effectiveTag,
+                    ctx.operator(),
+                    env
+                ));
+            }
+        );
+
+        // 25. 派遣执行内置隐藏工程工种（伐木造林 / 整地推平 / 平铺填坑 / 方块右键 / 潜行右键 / 配货分拣）
+        // inputs: [stationName, posOrBoxText]
+        ComputerOperations.registerCommand(
+            id("dispatch_hidden_job"),
+            List.of(Type.TEXT, Type.TEXT),
+            ctx -> {
+                String stationName = textAt(ctx, 0);
+                DispatchOptions opts = optionsOf(ctx);
+                ParsedArea area = parseArea(textAt(ctx, 1), ctx.position(), opts.radius);
+                String mode = ctx.parameters().getOrDefault("mode", "lumberjack");
+                if (area == null || stationName.isBlank()) return;
+
+                MaidRestStationBlockEntity station = StationRegistryData.get(ctx.level())
+                    .pickBestStationForDispatch(ctx.level(), stationName, ctx.operator(), area.center());
+                if (station == null) return;
+
+                String compKey = PhoneWishData.computerKey(ctx.level().dimension().location(), ctx.position());
+                PhoneWishData.WishEnvelope env = PhoneWishData.get(ctx.level())
+                    .getActiveWish(ctx.level().dimension().location(), ctx.position());
+
+                String itemArg = !opts.itemId.isBlank() ? opts.itemId : (env != null ? env.itemId() : "");
+                int countArg = opts.itemCount > 0 ? opts.itemCount : (env != null ? env.itemCount() : 0);
+                net.minecraft.nbt.CompoundTag stackTagArg = (opts.itemId.isBlank() && env != null && env.itemStackTag() != null && !env.itemStackTag().isEmpty())
+                    ? env.itemStackTag().copy()
+                    : null;
+                net.minecraft.nbt.CompoundTag itemListArg = (opts.itemId.isBlank() && env != null && env.extraItemListTag() != null && !env.extraItemListTag().isEmpty())
+                    ? env.extraItemListTag().copy()
+                    : null;
+                boolean forcePrecious = env != null && env.forcePreciousOverride();
+                java.util.UUID notifyPlayer = env != null ? env.senderUuid() : ctx.operator();
+
+                StationTaskOrder.OrderKind kind = switch (mode) {
+                    case "lumberjack" -> StationTaskOrder.OrderKind.LUMBERJACK;
+                    case "terraform_clear" -> StationTaskOrder.OrderKind.TERRAFORM_CLEAR;
+                    case "terraform_fill" -> StationTaskOrder.OrderKind.TERRAFORM_FILL;
+                    case "block_interact", "block_sneak_interact" -> StationTaskOrder.OrderKind.BLOCK_INTERACT;
+                    case "courier_sort" -> StationTaskOrder.OrderKind.COURIER_SORT;
+                    default -> StationTaskOrder.OrderKind.LUMBERJACK;
+                };
+
+                BlockPos boxMin = area.explicitBox() ? area.minPos() : null;
+                BlockPos boxMax = area.explicitBox() ? area.maxPos() : null;
+                int effectiveRadius = area.radius();
+                // 若未框选对角线盒（仅单点），平铺填坑默认收缩至小范围半径 3，防止意外铺满 17x7x17 巨坑
+                if (boxMin == null && kind == StationTaskOrder.OrderKind.TERRAFORM_FILL) {
+                    effectiveRadius = Math.min(effectiveRadius, 3);
+                }
+
+                StationTaskOrder order = new StationTaskOrder(
+                    kind,
+                    mode,
+                    null,
+                    area.center(),
+                    effectiveRadius,
+                    opts.durationSeconds,
+                    opts.ioTag,
+                    ctx.operator(),
+                    ctx.level().getGameTime(),
+                    OrderTracker.startBatch(compKey, 1),
+                    boxMin,
+                    boxMax,
+                    itemArg,
+                    countArg,
+                    forcePrecious,
+                    compKey,
+                    notifyPlayer,
+                    null,
+                    stackTagArg,
+                    itemListArg
+                );
+                if (!station.enqueueOrder(ctx.level(), order)) {
+                    OrderTracker.markWorkerDone(order.batchId(), OrderTracker.STATUS_FAILED);
+                }
             }
         );
     }
@@ -452,9 +852,19 @@ public final class BridgeComputerOperations {
     }
 
     /**
-     * 扫描指定矩形或中心半径范围内的农作物，返回 [已成熟作物数, 总作物数]。
+     * 扫描指定矩形或中心半径范围内的农作物，返回 [已成熟作物数, 总作物数]（带 10 tick 区域缓存，避免挤爆能工智人单刻预算）。
      */
     private static int[] scanCrops(ServerLevel level, ParsedArea area) {
+        long now = level.getGameTime();
+        String cacheKey = level.dimension().location() + "@" + area.minPos().asLong() + ":" + area.maxPos().asLong();
+        CropScanCacheEntry cached = CROP_SCAN_CACHE.get(cacheKey);
+        if (cached != null && (now - cached.tick()) <= 10L) {
+            return new int[]{cached.mature(), cached.total()};
+        }
+        if (CROP_SCAN_CACHE.size() > 256) {
+            CROP_SCAN_CACHE.clear();
+        }
+
         int mature = 0;
         int total = 0;
         int minX = area.minPos().getX();
@@ -485,6 +895,7 @@ public final class BridgeComputerOperations {
                 }
             }
         }
+        CROP_SCAN_CACHE.put(cacheKey, new CropScanCacheEntry(now, mature, total));
         return new int[]{mature, total};
     }
 }

@@ -2,8 +2,10 @@ package com.biofrontier.maidbridge.block;
 
 import com.biofrontier.maidbridge.api.MaidBridgeTaskRegistry;
 import com.biofrontier.maidbridge.data.MaidTerminalData;
+import com.biofrontier.maidbridge.data.OrderTracker;
 import com.biofrontier.maidbridge.data.StationRegistryData;
 import com.biofrontier.maidbridge.data.StationTaskOrder;
+import com.biofrontier.maidbridge.maid.jobs.SchematicBuildManager;
 import com.biofrontier.maidbridge.maid.MaidBridgeExtension;
 import com.biofrontier.maidbridge.maid.TerminalBehavior;
 import com.biofrontier.maidbridge.maid.WirelessIORouter;
@@ -110,6 +112,7 @@ public class MaidRestStationBlockEntity extends BlockEntity implements MenuProvi
     private final String[] ioTags = new String[IO_SLOT_COUNT];
     private final boolean[] protectedSlots = new boolean[PROTECTED_SLOT_COUNT];
     private boolean filterIsBlacklist = true;
+    private boolean shearFoliage = false;
 
     private boolean seatRescanPending = false;
     private int tickCounter = 0;
@@ -482,6 +485,27 @@ public class MaidRestStationBlockEntity extends BlockEntity implements MenuProvi
     }
 
     /**
+     * 蓝图多女仆协建派单：
+     * 自动征召当前空闲女仆人数的一半（最低 1 名）共同承建同一张蓝图，共享同一个 batchId 与 jobId。
+     */
+    public int enqueueCollaborativeSchematicBuild(ServerLevel level, StationTaskOrder baseOrder, UUID jobId) {
+        int idleCount = collectIdleWorkingMaids(level).size();
+        int recruitCount = Math.max(1, idleCount / 2);
+        UUID batchId = OrderTracker.startBatch(baseOrder.sourceComputerKey(), recruitCount);
+        for (int i = 0; i < recruitCount; i++) {
+            if (taskQueue.size() >= MAX_QUEUE_SIZE) {
+                OrderTracker.markWorkerDone(batchId, OrderTracker.STATUS_RECALLED);
+                continue;
+            }
+            taskQueue.addLast(baseOrder.withBatchAndJob(batchId, jobId));
+        }
+        setChanged();
+        tryDispatchQueuedOrder(level);
+        syncToClients();
+        return recruitCount;
+    }
+
+    /**
      * 非阻塞队列派单：
      * 按 FIFO 顺序逐条检查队列，若队头任务暂时没有符合工具/条件的空闲女仆，跳过它继续匹配后续任务（彻底消除队头死锁）；
      * 同时若队内存在「主动卸货」单且此时没有任何女仆在外出作业、也没有任何女仆有可卸货物品，自动清理该冗余空单。
@@ -589,8 +613,9 @@ public class MaidRestStationBlockEntity extends BlockEntity implements MenuProvi
         int cur = 0;
         var it = taskQueue.iterator();
         while (it.hasNext()) {
-            it.next();
+            StationTaskOrder ord = it.next();
             if (cur == index) {
+                OrderTracker.markWorkerDone(ord.batchId(), OrderTracker.STATUS_RECALLED);
                 it.remove();
                 setChanged();
                 syncToClients();
@@ -602,6 +627,9 @@ public class MaidRestStationBlockEntity extends BlockEntity implements MenuProvi
 
     public void clearTaskQueue() {
         if (!taskQueue.isEmpty()) {
+            for (StationTaskOrder ord : taskQueue) {
+                OrderTracker.markWorkerDone(ord.batchId(), OrderTracker.STATUS_RECALLED);
+            }
             taskQueue.clear();
             setChanged();
             syncToClients();
@@ -727,10 +755,21 @@ public class MaidRestStationBlockEntity extends BlockEntity implements MenuProvi
 
         // 同步清理排队中的对应任务
         if (filter.isEmpty()) {
+            for (StationTaskOrder ord : taskQueue) {
+                OrderTracker.markWorkerDone(ord.batchId(), OrderTracker.STATUS_RECALLED);
+                if (ord.jobId() != null) SchematicBuildManager.cleanupSession(level, ord.jobId());
+            }
             taskQueue.clear();
         } else {
-            taskQueue.removeIf(o -> filter.equalsIgnoreCase(o.modeKey())
-                || (o.externalTaskId() != null && filter.equalsIgnoreCase(o.externalTaskId().toString())));
+            taskQueue.removeIf(o -> {
+                boolean match = filter.equalsIgnoreCase(o.modeKey())
+                    || (o.externalTaskId() != null && filter.equalsIgnoreCase(o.externalTaskId().toString()));
+                if (match) {
+                    OrderTracker.markWorkerDone(o.batchId(), OrderTracker.STATUS_RECALLED);
+                    if (o.jobId() != null) SchematicBuildManager.cleanupSession(level, o.jobId());
+                }
+                return match;
+            });
         }
 
         for (BoundMaidEntry entry : boundMaids) {
@@ -743,6 +782,12 @@ public class MaidRestStationBlockEntity extends BlockEntity implements MenuProvi
                 boolean match = filter.equalsIgnoreCase(ord.modeKey())
                     || (ord.externalTaskId() != null && filter.equalsIgnoreCase(ord.externalTaskId().toString()));
                 if (!match) continue;
+            }
+            if (ord != null) {
+                OrderTracker.markWorkerDone(ord.batchId(), OrderTracker.STATUS_RECALLED);
+                if (ord.jobId() != null) {
+                    SchematicBuildManager.cleanupSession(level, ord.jobId());
+                }
             }
             data.clearOrder();
             maid.setAndSyncData(MaidBridgeExtension.TERMINAL_DATA_KEY, data);
@@ -770,6 +815,11 @@ public class MaidRestStationBlockEntity extends BlockEntity implements MenuProvi
         if (e instanceof EntityMaid maid) {
             MaidTerminalData data = maid.getOrCreateData(MaidBridgeExtension.TERMINAL_DATA_KEY, new MaidTerminalData());
             if (data.hasActiveOrder()) {
+                StationTaskOrder ord = data.getActiveOrder();
+                if (ord != null) {
+                    OrderTracker.markWorkerDone(ord.batchId(), OrderTracker.STATUS_RECALLED);
+                    SchematicBuildManager.releaseMaidClaims(ord.jobId(), maid.getUUID());
+                }
                 data.clearOrder();
                 maid.setAndSyncData(MaidBridgeExtension.TERMINAL_DATA_KEY, data);
                 maid.getChatBubbleManager().addChatBubble(TextChatBubbleData.type2(
@@ -952,6 +1002,7 @@ public class MaidRestStationBlockEntity extends BlockEntity implements MenuProvi
         tag.putInt("SeatCount", connectedSeats.size());
         tag.putInt("QueueSize", taskQueue.size());
         tag.putBoolean("FilterBlacklist", filterIsBlacklist);
+        tag.putBoolean("ShearFoliage", shearFoliage);
 
         ListTag ioTagList = new ListTag();
         for (int i = 0; i < IO_SLOT_COUNT; i++) {
@@ -1064,6 +1115,12 @@ public class MaidRestStationBlockEntity extends BlockEntity implements MenuProvi
     public AlertState getAlertState() { return alertState; }
     public String getAlertDetail() { return alertDetail; }
     public DispatchPolicy getDispatchPolicy() { return dispatchPolicy; }
+    public boolean isShearFoliage() { return shearFoliage; }
+    public void setShearFoliage(boolean shear) {
+        this.shearFoliage = shear;
+        setChanged();
+        syncToClients();
+    }
     public int getQueueSize() { return taskQueue.size(); }
     public List<BlockPos> getConnectedSeats() { return Collections.unmodifiableList(connectedSeats); }
     public List<BoundMaidEntry> getBoundMaids() { return Collections.unmodifiableList(boundMaids); }
@@ -1108,6 +1165,7 @@ public class MaidRestStationBlockEntity extends BlockEntity implements MenuProvi
         tag.putString("AlertState", alertState.getSerializedName());
         tag.putString("AlertDetail", alertDetail);
         tag.putBoolean("FilterBlacklist", filterIsBlacklist);
+        tag.putBoolean("ShearFoliage", shearFoliage);
 
         tag.put("WirelessIoSlots", wirelessIoSlots.serializeNBT(registries));
         tag.put("FilterSlots", filterSlots.serializeNBT(registries));
@@ -1169,6 +1227,7 @@ public class MaidRestStationBlockEntity extends BlockEntity implements MenuProvi
         }
         alertDetail = tag.getString("AlertDetail");
         if (tag.contains("FilterBlacklist")) filterIsBlacklist = tag.getBoolean("FilterBlacklist");
+        if (tag.contains("ShearFoliage")) shearFoliage = tag.getBoolean("ShearFoliage");
 
         if (tag.contains("WirelessIoSlots")) wirelessIoSlots.deserializeNBT(registries, tag.getCompound("WirelessIoSlots"));
         if (tag.contains("FilterSlots")) filterSlots.deserializeNBT(registries, tag.getCompound("FilterSlots"));

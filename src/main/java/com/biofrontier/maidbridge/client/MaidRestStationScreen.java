@@ -189,11 +189,17 @@ public class MaidRestStationScreen extends AbstractContainerScreen<MaidRestStati
         Component policyText = Component.translatable("gui.biocomputer_maid_bridge.policy." + policy.getSerializedName());
         addRenderableWidget(Button.builder(policyText, b ->
             sendAction(Action.CYCLE_POLICY, 0, "", "")
-        ).bounds(x + 12, y + 50, 96, 16).build());
+        ).bounds(x + 12, y + 50, 82, 16).build());
 
         addRenderableWidget(Button.builder(Component.translatable("gui.biocomputer_maid_bridge.recall_all"), b ->
             sendAction(Action.RECALL_ALL, 0, "", "")
-        ).bounds(x + 114, y + 50, 68, 16).build());
+        ).bounds(x + 97, y + 50, 48, 16).build());
+
+        boolean shearOn = snap.getBoolean("ShearFoliage");
+        addRenderableWidget(Button.builder(
+            Component.translatable(shearOn ? "gui.biocomputer_maid_bridge.shear_foliage_on" : "gui.biocomputer_maid_bridge.shear_foliage_off"),
+            b -> sendAction(Action.TOGGLE_SHEAR_FOLIAGE, 0, "", "")
+        ).bounds(x + 148, y + 50, 52, 16).build());
 
         ListTag maids = snap.getList("Maids", Tag.TAG_COMPOUND);
         int visibleRows = 5;
@@ -418,6 +424,12 @@ public class MaidRestStationScreen extends AbstractContainerScreen<MaidRestStati
         if ("DEPOSIT".equals(kind)) return Component.translatable("gui.biocomputer_maid_bridge.order_kind.deposit").getString();
         if ("WITHDRAW".equals(kind)) return Component.translatable("gui.biocomputer_maid_bridge.order_kind.withdraw").getString();
         if ("MOVE_TO".equals(kind)) return Component.translatable("gui.biocomputer_maid_bridge.order_kind.move_to").getString();
+        if ("BUILD_SCHEMATIC".equals(kind)) return Component.translatable("gui.biocomputer_maid_bridge.order_kind.build_schematic").getString();
+        if ("LUMBERJACK".equals(kind)) return Component.translatable("gui.biocomputer_maid_bridge.order_kind.lumberjack").getString();
+        if ("TERRAFORM_CLEAR".equals(kind)) return Component.translatable("gui.biocomputer_maid_bridge.order_kind.terraform_clear").getString();
+        if ("TERRAFORM_FILL".equals(kind)) return Component.translatable("gui.biocomputer_maid_bridge.order_kind.terraform_fill").getString();
+        if ("BLOCK_INTERACT".equals(kind)) return Component.translatable("gui.biocomputer_maid_bridge.order_kind.block_interact").getString();
+        if ("COURIER_SORT".equals(kind)) return Component.translatable("gui.biocomputer_maid_bridge.order_kind.courier_sort").getString();
         String key = "biocomputer_maid_bridge.biocomputing.mode." + modeKey;
         if (!modeKey.isEmpty() && I18n.exists(key)) {
             return Component.translatable(key).getString();
@@ -428,7 +440,9 @@ public class MaidRestStationScreen extends AbstractContainerScreen<MaidRestStati
     private void renderOverviewContent(GuiGraphics g, int x, int y, CompoundTag snap) {
         int seats = snap.getInt("SeatCount");
         int queue = snap.getInt("QueueSize");
-        g.drawString(this.font, Component.translatable("gui.biocomputer_maid_bridge.seat_queue", seats, MaidRestStationBlockEntity.MAX_SEATS, queue), x + 192, y + 54, 0xE8D8B0, false);
+        Component seatQueueText = Component.translatable("gui.biocomputer_maid_bridge.seat_queue", seats, MaidRestStationBlockEntity.MAX_SEATS, queue);
+        int sqX = Math.max(x + 204, x + 282 - this.font.width(seatQueueText));
+        g.drawString(this.font, seatQueueText, sqX, y + 54, 0xE8D8B0, false);
 
         ListTag maids = snap.getList("Maids", Tag.TAG_COMPOUND);
         if (maids.isEmpty()) {

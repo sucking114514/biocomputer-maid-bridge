@@ -1,0 +1,20 @@
+{
+  "category": "biocomputer_maid_bridge:maid_dispatch",
+  "library": "create_biotech:core",
+  "order": 205,
+  "name": {
+    "translate": "biocomputer_maid_bridge.biocomputing.palette.reply_phone"
+  },
+  "label": {
+    "translate": "biocomputer_maid_bridge.biocomputing.block.reply_phone"
+  },
+  "shape": "command",
+  "operation": "biocomputer_maid_bridge:reply_phone",
+  "inputs": [
+    {
+      "id": "text",
+      "type": "text",
+      "default": "收到！已派女仆出发"
+    }
+  ]
+}

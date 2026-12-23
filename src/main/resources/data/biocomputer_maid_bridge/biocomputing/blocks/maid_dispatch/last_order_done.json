@@ -1,0 +1,14 @@
+{
+  "category": "biocomputer_maid_bridge:maid_dispatch",
+  "library": "create_biotech:core",
+  "order": 240,
+  "name": {
+    "translate": "biocomputer_maid_bridge.biocomputing.palette.last_order_done"
+  },
+  "label": {
+    "translate": "biocomputer_maid_bridge.biocomputing.block.last_order_done"
+  },
+  "shape": "boolean",
+  "operation": "biocomputer_maid_bridge:last_order_done",
+  "inputs": []
+}

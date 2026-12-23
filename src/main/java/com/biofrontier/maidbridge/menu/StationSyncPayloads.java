@@ -43,7 +43,8 @@ public final class StationSyncPayloads {
         OPEN_MAID_INV,
         SET_ACTIVE_TAB,
         CANCEL_QUEUE_ITEM,
-        CLEAR_QUEUE
+        CLEAR_QUEUE,
+        TOGGLE_SHEAR_FOLIAGE
     }
 
     /** C2S：客户端在休息站 GUI 发起的一切配置/调度操作 */
@@ -100,7 +101,7 @@ public final class StationSyncPayloads {
     }
 
     public static void register(RegisterPayloadHandlersEvent event) {
-        PayloadRegistrar registrar = event.registrar("1");
+        PayloadRegistrar registrar = event.registrar("2");
         registrar.playToServer(
             StationActionPayload.TYPE,
             StationActionPayload.STREAM_CODEC,
@@ -111,6 +112,7 @@ public final class StationSyncPayloads {
             StationSnapshotPayload.STREAM_CODEC,
             StationSyncPayloads::handleClientSnapshot
         );
+        com.biofrontier.maidbridge.phone.PhoneSyncPayloads.registerAll(registrar);
     }
 
     private static void handleServerAction(StationActionPayload payload, IPayloadContext ctx) {
@@ -163,6 +165,7 @@ public final class StationSyncPayloads {
                 }
                 case CANCEL_QUEUE_ITEM -> be.cancelQueuedOrder(payload.intArg());
                 case CLEAR_QUEUE -> be.clearTaskQueue();
+                case TOGGLE_SHEAR_FOLIAGE -> be.setShearFoliage(!be.isShearFoliage());
             }
 
             // 每次操作后立即推最新快照回客户端刷新 UI

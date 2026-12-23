@@ -56,14 +56,14 @@ public class BiocomputerTerminalTask implements IMaidTask {
     @Override
     public List<Pair<Integer, BehaviorControl<? super EntityMaid>>> createBrainTasks(EntityMaid maid) {
         List<Pair<Integer, BehaviorControl<? super EntityMaid>>> tasks = new ArrayList<>();
-        tasks.add(Pair.of(5, new TerminalBehavior()));
+        tasks.add(Pair.of(5, new TerminalBehavior(false)));
         return tasks;
     }
 
     @Override
     public List<Pair<Integer, BehaviorControl<? super EntityMaid>>> createRideBrainTasks(EntityMaid maid) {
         List<Pair<Integer, BehaviorControl<? super EntityMaid>>> tasks = new ArrayList<>();
-        tasks.add(Pair.of(5, new TerminalBehavior()));
+        tasks.add(Pair.of(5, new TerminalBehavior(true)));
         return tasks;
     }
 

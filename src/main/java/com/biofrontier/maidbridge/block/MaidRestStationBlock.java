@@ -32,6 +32,8 @@ import net.minecraft.world.phys.BlockHitResult;
 import net.minecraft.world.phys.shapes.CollisionContext;
 import net.minecraft.world.phys.shapes.Shapes;
 import net.minecraft.world.phys.shapes.VoxelShape;
+import java.util.HashSet;
+import java.util.Set;
 import org.jetbrains.annotations.Nullable;
 
 /**
@@ -166,6 +168,9 @@ public class MaidRestStationBlock extends BaseEntityBlock {
         }
     }
 
+    /** 正在连带清理其余子格的主格坐标集合，防止 playerWillDestroy / onRemove 相互触发重复掉落 */
+    private static final ThreadLocal<Set<BlockPos>> CLEARING_MASTERS = ThreadLocal.withInitial(HashSet::new);
+
     @Override
     public BlockState playerWillDestroy(Level level, BlockPos pos, BlockState state, Player player) {
         if (!level.isClientSide) {
@@ -173,16 +178,22 @@ public class MaidRestStationBlock extends BaseEntityBlock {
             BlockState masterState = level.getBlockState(masterPos);
             if (masterState.getBlock() instanceof MaidRestStationBlock) {
                 Direction facing = masterState.getValue(FACING);
-                // 生存模式破坏任意从格时，手动把主格掉落物生成出来并清掉全部 4 格
+                // 生存模式破坏任意从格时，手动把主格掉落物生成出来；破坏主格则交由原版 playerDestroy 走掉落表
                 boolean dropLoot = !player.isCreative();
                 if (dropLoot && !state.getValue(PART).isMaster()) {
                     Block.dropResources(masterState, level, masterPos, level.getBlockEntity(masterPos), player, player.getMainHandItem());
                 }
-                for (StationPart part : StationPart.values()) {
-                    BlockPos p = getPartPos(masterPos, facing, part);
-                    if (!p.equals(pos) && level.getBlockState(p).getBlock() instanceof MaidRestStationBlock) {
-                        level.setBlock(p, Blocks.AIR.defaultBlockState(), Block.UPDATE_ALL | Block.UPDATE_SUPPRESS_DROPS);
+                Set<BlockPos> clearing = CLEARING_MASTERS.get();
+                clearing.add(masterPos);
+                try {
+                    for (StationPart part : StationPart.values()) {
+                        BlockPos p = getPartPos(masterPos, facing, part);
+                        if (!p.equals(pos) && level.getBlockState(p).getBlock() instanceof MaidRestStationBlock) {
+                            level.setBlock(p, Blocks.AIR.defaultBlockState(), Block.UPDATE_ALL | Block.UPDATE_SUPPRESS_DROPS);
+                        }
                     }
+                } finally {
+                    clearing.remove(masterPos);
                 }
             }
         }
@@ -193,18 +204,33 @@ public class MaidRestStationBlock extends BaseEntityBlock {
     protected void onRemove(BlockState state, Level level, BlockPos pos, BlockState newState, boolean movedByPiston) {
         if (!state.is(newState.getBlock())) {
             if (!level.isClientSide) {
-                if (state.getValue(PART).isMaster() && level.getBlockEntity(pos) instanceof MaidRestStationBlockEntity be) {
-                    if (level instanceof ServerLevel sl) {
+                BlockPos masterPos = getMasterPos(pos, state);
+                if (state.getValue(PART).isMaster()) {
+                    if (level.getBlockEntity(pos) instanceof MaidRestStationBlockEntity be && level instanceof ServerLevel sl) {
                         be.onStationBroken(sl);
                     }
-                }
-                // 防爆炸/指令等非玩家破坏留下悬空残格
-                BlockPos masterPos = getMasterPos(pos, state);
-                Direction facing = state.getValue(FACING);
-                for (StationPart part : StationPart.values()) {
-                    BlockPos p = getPartPos(masterPos, facing, part);
-                    if (!p.equals(pos) && level.getBlockState(p).getBlock() instanceof MaidRestStationBlock) {
-                        level.setBlock(p, Blocks.AIR.defaultBlockState(), Block.UPDATE_ALL | Block.UPDATE_SUPPRESS_DROPS);
+                    // 主格被拆除时，在保护锁下静默清理其余 3 个从格
+                    Set<BlockPos> clearing = CLEARING_MASTERS.get();
+                    if (clearing.add(masterPos)) {
+                        try {
+                            Direction facing = state.getValue(FACING);
+                            for (StationPart part : StationPart.values()) {
+                                BlockPos p = getPartPos(masterPos, facing, part);
+                                if (!p.equals(pos) && level.getBlockState(p).getBlock() instanceof MaidRestStationBlock) {
+                                    level.setBlock(p, Blocks.AIR.defaultBlockState(), Block.UPDATE_ALL | Block.UPDATE_SUPPRESS_DROPS);
+                                }
+                            }
+                        } finally {
+                            clearing.remove(masterPos);
+                        }
+                    }
+                } else {
+                    // 非玩家途径（如钻头/部署器/爆炸/第三方模组）直接破坏从格时：
+                    // 通过 destroyBlock(masterPos, true) 触发主格正常掉落 1 个本体并联动清理其余残格，彻底防止本体蒸发
+                    Set<BlockPos> clearing = CLEARING_MASTERS.get();
+                    if (!clearing.contains(masterPos)
+                        && level.getBlockState(masterPos).getBlock() instanceof MaidRestStationBlock) {
+                        level.destroyBlock(masterPos, true);
                     }
                 }
             }

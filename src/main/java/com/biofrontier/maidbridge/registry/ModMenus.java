@@ -2,6 +2,7 @@ package com.biofrontier.maidbridge.registry;
 
 import com.biofrontier.maidbridge.BiocomputerMaidBridge;
 import com.biofrontier.maidbridge.menu.MaidRestStationMenu;
+import com.biofrontier.maidbridge.phone.ProgravityPhoneMenu;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.world.inventory.MenuType;
 import net.neoforged.neoforge.common.extensions.IMenuTypeExtension;
@@ -16,6 +17,12 @@ public final class ModMenus {
         MENUS.register(
             "maid_rest_station",
             () -> IMenuTypeExtension.create(MaidRestStationMenu::new)
+        );
+
+    public static final DeferredHolder<MenuType<?>, MenuType<ProgravityPhoneMenu>> PROGRAVITY_PHONE =
+        MENUS.register(
+            "progravity_phone",
+            () -> IMenuTypeExtension.create(ProgravityPhoneMenu::new)
         );
 
     private ModMenus() {}

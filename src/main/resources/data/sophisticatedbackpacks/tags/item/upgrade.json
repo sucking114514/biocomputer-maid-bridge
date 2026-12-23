@@ -1,0 +1,9 @@
+{
+  "replace": false,
+  "values": [
+    {
+      "id": "biocomputer_maid_bridge:courier_upgrade",
+      "required": false
+    }
+  ]
+}

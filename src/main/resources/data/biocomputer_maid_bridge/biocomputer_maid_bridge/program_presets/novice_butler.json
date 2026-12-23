@@ -1,0 +1,169 @@
+{
+  "name": "新手全能管家",
+  "description": "开箱即用：支持「帮我建造 / 砍这片林子 / 整地推平 / 平铺填坑」四大手机愿望",
+  "author": "官方精选",
+  "program": {
+    "format": "create_biotech.scratch",
+    "version": 7,
+    "commands": [
+      {
+        "op": "create_biotech:flow/startup",
+        "shape": "command",
+        "declaration": true,
+        "x": 20,
+        "y": 16,
+        "bodies": [
+          [
+            {
+              "op": "create_biotech:flow/forever",
+              "mode": "ticks",
+              "shape": "command",
+              "inputs": [
+                { "type": "number", "value": "5" }
+              ],
+              "bodies": [
+                [
+                  {
+                    "op": "create_biotech:flow/if",
+                    "shape": "command",
+                    "inputs": [
+                      {
+                        "op": "biocomputer_maid_bridge:maid_dispatch/wish_received",
+                        "shape": "boolean",
+                        "inputs": [
+                          { "type": "text", "value": "帮我建造" }
+                        ]
+                      }
+                    ],
+                    "bodies": [
+                      [
+                        {
+                          "op": "biocomputer_maid_bridge:maid_dispatch/dispatch_build_schematic",
+                          "shape": "command",
+                          "inputs": [
+                            { "type": "text", "value": "默认休息站" },
+                            { "type": "text", "value": "" }
+                          ]
+                        }
+                      ]
+                    ]
+                  },
+                  {
+                    "op": "create_biotech:flow/if",
+                    "shape": "command",
+                    "inputs": [
+                      {
+                        "op": "biocomputer_maid_bridge:maid_dispatch/wish_received",
+                        "shape": "boolean",
+                        "inputs": [
+                          { "type": "text", "value": "砍这片林子" }
+                        ]
+                      }
+                    ],
+                    "bodies": [
+                      [
+                        {
+                          "op": "biocomputer_maid_bridge:maid_dispatch/dispatch_hidden_job",
+                          "mode": "lumberjack",
+                          "shape": "command",
+                          "inputs": [
+                            { "type": "text", "value": "默认休息站" },
+                            {
+                              "op": "biocomputer_maid_bridge:maid_dispatch/wish_area",
+                              "shape": "reporter"
+                            }
+                          ]
+                        },
+                        {
+                          "op": "biocomputer_maid_bridge:maid_dispatch/reply_phone",
+                          "shape": "command",
+                          "inputs": [
+                            { "type": "text", "value": "收到！已派女仆前往伐木并自动补种树苗~" }
+                          ]
+                        }
+                      ]
+                    ]
+                  },
+                  {
+                    "op": "create_biotech:flow/if",
+                    "shape": "command",
+                    "inputs": [
+                      {
+                        "op": "biocomputer_maid_bridge:maid_dispatch/wish_received",
+                        "shape": "boolean",
+                        "inputs": [
+                          { "type": "text", "value": "整地推平" }
+                        ]
+                      }
+                    ],
+                    "bodies": [
+                      [
+                        {
+                          "op": "biocomputer_maid_bridge:maid_dispatch/dispatch_hidden_job",
+                          "mode": "terraform_clear",
+                          "shape": "command",
+                          "inputs": [
+                            { "type": "text", "value": "默认休息站" },
+                            {
+                              "op": "biocomputer_maid_bridge:maid_dispatch/wish_area",
+                              "shape": "reporter"
+                            }
+                          ]
+                        },
+                        {
+                          "op": "biocomputer_maid_bridge:maid_dispatch/reply_phone",
+                          "shape": "command",
+                          "inputs": [
+                            { "type": "text", "value": "收到！已派女仆前往推平选区~" }
+                          ]
+                        }
+                      ]
+                    ]
+                  },
+                  {
+                    "op": "create_biotech:flow/if",
+                    "shape": "command",
+                    "inputs": [
+                      {
+                        "op": "biocomputer_maid_bridge:maid_dispatch/wish_received",
+                        "shape": "boolean",
+                        "inputs": [
+                          { "type": "text", "value": "平铺填坑" }
+                        ]
+                      }
+                    ],
+                    "bodies": [
+                      [
+                        {
+                          "op": "biocomputer_maid_bridge:maid_dispatch/dispatch_hidden_job",
+                          "mode": "terraform_fill",
+                          "shape": "command",
+                          "inputs": [
+                            { "type": "text", "value": "默认休息站" },
+                            {
+                              "op": "biocomputer_maid_bridge:maid_dispatch/wish_area",
+                              "shape": "reporter"
+                            }
+                          ]
+                        },
+                        {
+                          "op": "biocomputer_maid_bridge:maid_dispatch/reply_phone",
+                          "shape": "command",
+                          "inputs": [
+                            { "type": "text", "value": "收到！已派女仆前往填坑平铺~" }
+                          ]
+                        }
+                      ]
+                    ]
+                  }
+                ]
+              ]
+            }
+          ]
+        ]
+      }
+    ],
+    "detachedStacks": [],
+    "detachedValues": []
+  }
+}

@@ -1,6 +1,7 @@
 package com.biofrontier.maidbridge.registry;
 
 import com.biofrontier.maidbridge.BiocomputerMaidBridge;
+import com.biofrontier.maidbridge.compat.sophisticated.SophisticatedCompat;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.network.chat.Component;
 import net.minecraft.world.item.CreativeModeTab;
@@ -17,7 +18,11 @@ public final class ModCreativeTabs {
         () -> CreativeModeTab.builder()
             .title(Component.translatable("itemGroup.biocomputer_maid_bridge"))
             .icon(() -> new ItemStack(ModItems.MAID_REST_STATION.get()))
-            .displayItems((params, output) -> output.accept(ModItems.MAID_REST_STATION.get()))
+            .displayItems((params, output) -> {
+                output.accept(ModItems.MAID_REST_STATION.get());
+                output.accept(ModItems.PROGRAVITY_PHONE.get());
+                SophisticatedCompat.appendCreativeTabItems(output);
+            })
             .build()
     );
 

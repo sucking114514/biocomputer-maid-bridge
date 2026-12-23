@@ -1,0 +1,24 @@
+{
+  "category": "biocomputer_maid_bridge:maid_dispatch",
+  "library": "create_biotech:core",
+  "order": 250,
+  "name": {
+    "translate": "biocomputer_maid_bridge.biocomputing.palette.set_dispatch_item"
+  },
+  "label": {
+    "translate": "biocomputer_maid_bridge.biocomputing.block.set_dispatch_item"
+  },
+  "shape": "command",
+  "operation": "biocomputer_maid_bridge:set_dispatch_item",
+  "inputs": [
+    {
+      "id": "item",
+      "type": "item"
+    },
+    {
+      "id": "count",
+      "type": "number",
+      "default": 64
+    }
+  ]
+}

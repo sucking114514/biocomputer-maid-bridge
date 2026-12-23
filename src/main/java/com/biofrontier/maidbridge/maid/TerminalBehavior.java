@@ -4,8 +4,14 @@ import com.biofrontier.maidbridge.api.MaidBridgeTaskRegistry;
 import com.biofrontier.maidbridge.block.AlertState;
 import com.biofrontier.maidbridge.block.MaidRestStationBlockEntity;
 import com.biofrontier.maidbridge.data.MaidTerminalData;
+import com.biofrontier.maidbridge.data.OrderTracker;
 import com.biofrontier.maidbridge.data.StationRegistryData;
 import com.biofrontier.maidbridge.data.StationTaskOrder;
+import com.biofrontier.maidbridge.maid.jobs.BlockInteractJob;
+import com.biofrontier.maidbridge.maid.jobs.CourierSortJob;
+import com.biofrontier.maidbridge.maid.jobs.LumberjackJob;
+import com.biofrontier.maidbridge.maid.jobs.SchematicBuildManager;
+import com.biofrontier.maidbridge.maid.jobs.TerraformJob;
 import com.github.tartaricacid.touhoulittlemaid.api.task.IMaidTask;
 import com.github.tartaricacid.touhoulittlemaid.entity.chatbubble.implement.TextChatBubbleData;
 import com.github.tartaricacid.touhoulittlemaid.entity.passive.EntityMaid;
@@ -13,8 +19,11 @@ import com.mojang.datafixers.util.Pair;
 import com.simibubi.create.content.contraptions.actors.seat.SeatBlock;
 import com.simibubi.create.content.contraptions.actors.seat.SeatEntity;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.particles.ParticleTypes;
 import net.minecraft.network.chat.Component;
 import net.minecraft.server.level.ServerLevel;
+import net.minecraft.sounds.SoundEvents;
+import net.minecraft.sounds.SoundSource;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.ai.behavior.Behavior;
@@ -25,6 +34,7 @@ import net.minecraft.world.entity.item.ItemEntity;
 import net.minecraft.world.entity.schedule.Activity;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.ShearsItem;
+import net.minecraft.world.level.pathfinder.Path;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
 import net.neoforged.neoforge.common.IShearable;
@@ -46,20 +56,44 @@ import java.util.Optional;
  */
 public class TerminalBehavior extends Behavior<EntityMaid> {
     private static final int PATH_TIMEOUT_TICKS = 500; // 25 秒寻路超时
+    private static final int RETURN_TELEPORT_STUCK_TICKS = 60; // 返座寻路受阻 3 秒保底传送回坐垫
     private static final double SEAT_SIT_DIST_SQR = 2.6 * 2.6;
+
+    /**
+     * true 表示挂载在 RIDE_WORK（坐垫骑乘态）上的守卫实例：
+     * 骑乘态绝不执行任何工种/配货逻辑，收到任务只负责安全脱座并交由地面 WORK 实例执行，
+     * 彻底根除 RIDE_WORK 与 WORK 两个实例各跑一次 CourierSortJob 导致的双倍取货与满包死锁。
+     */
+    private final boolean rideOnly;
 
     @Nullable
     private IMaidTask activeDelegateTask;
     private final List<BehaviorControl<? super EntityMaid>> delegateBehaviors = new ArrayList<>();
     @Nullable
     private Vec3 lastProgressPos;
+    @Nullable
+    private Vec3 lastReturnProgressPos;
+    private int returnStuckTicks = 0;
     private long moveArriveTick = -1L;
     private boolean arrivedAtWorkArea = false;
     private int looseDropChaseTicks = 0;
     private int lastDropCheckInvCount = -1;
+    @Nullable
+    private String activeOrderToken;
+
+    // v2.0 隐藏工程工种每女仆实例（仅地面 WORK 实例使用）
+    private final LumberjackJob lumberjackJob = new LumberjackJob();
+    private final TerraformJob terraformJob = new TerraformJob();
+    private final BlockInteractJob blockInteractJob = new BlockInteractJob();
+    private final CourierSortJob courierSortJob = new CourierSortJob();
 
     public TerminalBehavior() {
+        this(false);
+    }
+
+    public TerminalBehavior(boolean rideOnly) {
         super(Collections.emptyMap(), Integer.MAX_VALUE);
+        this.rideOnly = rideOnly;
     }
 
     @Override
@@ -115,10 +149,16 @@ public class TerminalBehavior extends Behavior<EntityMaid> {
 
         // 3. 当前无在途任务 -> 返回专属机械动力坐垫坐下待命
         if (!data.hasActiveOrder()) {
+            if (activeOrderToken != null) {
+                resetHiddenJobs();
+                activeOrderToken = null;
+            }
             stopAllDelegates(level, maid, gameTime);
             arrivedAtWorkArea = false;
             moveArriveTick = -1L;
-            returnToSeatAndWait(level, maid, data);
+            if (!rideOnly) {
+                returnToSeatAndWait(level, maid, data);
+            }
             return;
         }
 
@@ -129,9 +169,32 @@ public class TerminalBehavior extends Behavior<EntityMaid> {
             return;
         }
 
-        // 防坐垫回吸持续守卫：任务期间只要骑在坐垫上或被锁在坐姿，立刻跨出坐垫脱身！
+        // 骑乘态守卫：收到任务或误踩坐垫进入 RIDE_WORK 时，只负责安全脱座，绝不执行工种状态机！
+        if (rideOnly) {
+            if (maid.isPassenger() || maid.isMaidInSittingPose()) {
+                dismountFromSeat(level, maid, maid.blockPosition(), order.targetPos());
+            }
+            return;
+        }
+
+        // 防坐垫回吸持续守卫：地面任务期间只要被吸回坐垫或锁坐姿，立刻跨出坐垫并在下一刻继续执行
         if (maid.isPassenger() || maid.isMaidInSittingPose()) {
             dismountFromSeat(level, maid, maid.blockPosition(), order.targetPos());
+            return;
+        }
+
+        // 检测是否为新订单（避免召回或外部清单后残留旧隐藏工种状态）
+        String orderToken = buildOrderToken(order, data.getOrderStartTick());
+        if (!orderToken.equals(activeOrderToken)) {
+            resetHiddenJobs();
+            activeOrderToken = orderToken;
+            arrivedAtWorkArea = false;
+            moveArriveTick = -1L;
+            lastProgressPos = null;
+            lastReturnProgressPos = null;
+            returnStuckTicks = 0;
+            looseDropChaseTicks = 0;
+            lastDropCheckInvCount = -1;
         }
 
         // 若处于满包中途临时卸货 或 完工后自动顺路卸货，优先前往隙间箱卸货
@@ -145,6 +208,101 @@ public class TerminalBehavior extends Behavior<EntityMaid> {
             case WITHDRAW -> tickDirectIO(level, maid, station, data, order, false);
             case MOVE_TO -> tickMoveTo(level, maid, station, data, order, gameTime);
             case MAID_TASK -> tickDelegateMaidTask(level, maid, station, data, order, gameTime);
+            case BUILD_SCHEMATIC -> tickBuildSchematic(level, maid, station, data, order);
+            case LUMBERJACK -> tickLumberjack(level, maid, station, data, order);
+            case TERRAFORM_CLEAR -> tickTerraform(level, maid, station, data, order, true);
+            case TERRAFORM_FILL -> tickTerraform(level, maid, station, data, order, false);
+            case BLOCK_INTERACT -> tickBlockInteract(level, maid, station, data, order);
+            case COURIER_SORT -> tickCourierSort(level, maid, station, data, order);
+        }
+    }
+
+    // ==================== v2.0 五大隐藏工种执行路由 ====================
+
+    private void tickBuildSchematic(ServerLevel level, EntityMaid maid, MaidRestStationBlockEntity station, MaidTerminalData data, StationTaskOrder order) {
+        LumberjackJob.Navigator nav = (pos, dist) -> navigateToPointWithTimeout(level, maid, station, data, pos, dist);
+        SchematicBuildManager.StepResult res = SchematicBuildManager.tickMaidBuilder(level, maid, station, order, nav);
+        switch (res) {
+            case CONTINUE -> {}
+            case NEED_TEMP_DEPOSIT -> {
+                data.setTempDepositing(true);
+                maid.setAndSyncData(MaidBridgeExtension.TERMINAL_DATA_KEY, data);
+                maid.getChatBubbleManager().addChatBubble(TextChatBubbleData.type2(
+                    Component.translatable("bubble.biocomputer_maid_bridge.temp_depositing")
+                ));
+            }
+            case DONE -> completeMaidTaskWithOptionalDeposit(level, maid, station, data, order,
+                Component.translatable("bubble.biocomputer_maid_bridge.order_done"));
+            case FAILED -> finishOrderWithOutcome(level, maid, data, OrderTracker.STATUS_FAILED,
+                Component.translatable("bubble.biocomputer_maid_bridge.tool_broken"));
+        }
+    }
+
+    private void tickLumberjack(ServerLevel level, EntityMaid maid, MaidRestStationBlockEntity station, MaidTerminalData data, StationTaskOrder order) {
+        LumberjackJob.Navigator nav = (pos, dist) -> navigateToPointWithTimeout(level, maid, station, data, pos, dist);
+        LumberjackJob.StepResult res = lumberjackJob.tick(level, maid, station, order, nav);
+        switch (res) {
+            case CONTINUE -> {}
+            case NEED_TEMP_DEPOSIT -> {
+                data.setTempDepositing(true);
+                maid.setAndSyncData(MaidBridgeExtension.TERMINAL_DATA_KEY, data);
+                maid.getChatBubbleManager().addChatBubble(TextChatBubbleData.type2(
+                    Component.translatable("bubble.biocomputer_maid_bridge.temp_depositing")
+                ));
+            }
+            case DONE -> completeMaidTaskWithOptionalDeposit(level, maid, station, data, order,
+                Component.translatable("bubble.biocomputer_maid_bridge.order_done"));
+            case FAILED -> finishOrderWithOutcome(level, maid, data, OrderTracker.STATUS_FAILED,
+                Component.translatable("bubble.biocomputer_maid_bridge.tool_broken"));
+        }
+    }
+
+    private void tickTerraform(ServerLevel level, EntityMaid maid, MaidRestStationBlockEntity station, MaidTerminalData data, StationTaskOrder order, boolean isClear) {
+        LumberjackJob.Navigator nav = (pos, dist) -> navigateToPointWithTimeout(level, maid, station, data, pos, dist);
+        TerraformJob.StepResult res = isClear
+            ? terraformJob.tickClear(level, maid, station, order, nav)
+            : terraformJob.tickFill(level, maid, station, order, nav);
+        switch (res) {
+            case CONTINUE -> {}
+            case NEED_TEMP_DEPOSIT -> {
+                data.setTempDepositing(true);
+                maid.setAndSyncData(MaidBridgeExtension.TERMINAL_DATA_KEY, data);
+                maid.getChatBubbleManager().addChatBubble(TextChatBubbleData.type2(
+                    Component.translatable("bubble.biocomputer_maid_bridge.temp_depositing")
+                ));
+            }
+            case DONE -> {
+                if (isClear) {
+                    completeMaidTaskWithOptionalDeposit(level, maid, station, data, order,
+                        Component.translatable("bubble.biocomputer_maid_bridge.order_done"));
+                } else {
+                    finishOrder(level, maid, data, Component.translatable("bubble.biocomputer_maid_bridge.order_done"));
+                }
+            }
+            case FAILED -> finishOrderWithOutcome(level, maid, data, OrderTracker.STATUS_FAILED,
+                Component.translatable("bubble.biocomputer_maid_bridge.tool_broken"));
+        }
+    }
+
+    private void tickBlockInteract(ServerLevel level, EntityMaid maid, MaidRestStationBlockEntity station, MaidTerminalData data, StationTaskOrder order) {
+        LumberjackJob.Navigator nav = (pos, dist) -> navigateToPointWithTimeout(level, maid, station, data, pos, dist);
+        BlockInteractJob.StepResult res = blockInteractJob.tick(level, maid, station, order, nav);
+        switch (res) {
+            case CONTINUE -> {}
+            case DONE -> finishOrder(level, maid, data, Component.translatable("bubble.biocomputer_maid_bridge.order_done"));
+            case FAILED -> finishOrderWithOutcome(level, maid, data, OrderTracker.STATUS_FAILED,
+                Component.translatable("bubble.biocomputer_maid_bridge.tool_broken"));
+        }
+    }
+
+    private void tickCourierSort(ServerLevel level, EntityMaid maid, MaidRestStationBlockEntity station, MaidTerminalData data, StationTaskOrder order) {
+        LumberjackJob.Navigator nav = (pos, dist) -> navigateToPointWithTimeout(level, maid, station, data, pos, dist);
+        CourierSortJob.StepResult res = courierSortJob.tick(level, maid, station, order, nav);
+        switch (res) {
+            case CONTINUE -> {}
+            case DONE -> finishOrder(level, maid, data, Component.translatable("bubble.biocomputer_maid_bridge.order_done"));
+            case FAILED -> finishOrderWithOutcome(level, maid, data, OrderTracker.STATUS_FAILED,
+                Component.translatable("bubble.biocomputer_maid_bridge.no_io_configured"));
         }
     }
 
@@ -157,6 +315,8 @@ public class TerminalBehavior extends Behavior<EntityMaid> {
 
         // 已经坐在自己的坐垫上了，安稳待命
         if (isSittingOnBoundSeat(maid, data)) {
+            returnStuckTicks = 0;
+            lastReturnProgressPos = null;
             return;
         }
         if (maid.isPassenger()) {
@@ -165,6 +325,8 @@ public class TerminalBehavior extends Behavior<EntityMaid> {
 
         double distSqr = maid.distanceToSqr(seatPos.getX() + 0.5, seatPos.getY() + 0.3, seatPos.getZ() + 0.5);
         if (distSqr <= SEAT_SIT_DIST_SQR) {
+            returnStuckTicks = 0;
+            lastReturnProgressPos = null;
             maid.getBrain().eraseMemory(MemoryModuleType.WALK_TARGET);
             maid.getNavigation().stop();
             maid.getSchedulePos().setWorkPos(seatPos);
@@ -177,8 +339,44 @@ public class TerminalBehavior extends Behavior<EntityMaid> {
             BlockPos anchor = distSqr <= 144.0 ? seatPos : maid.blockPosition();
             maid.getSchedulePos().setWorkPos(anchor);
             maid.restrictTo(anchor, 32);
+
+            Vec3 cur = maid.position();
+            boolean madeProgress = lastReturnProgressPos != null && cur.distanceToSqr(lastReturnProgressPos) >= 0.16;
+            lastReturnProgressPos = cur;
+
+            if (madeProgress) {
+                returnStuckTicks = 0;
+            } else {
+                Path path = maid.getNavigation().createPath(seatPos, 1);
+                boolean unreachable = (path == null || !path.canReach());
+                // 原地无位移且寻路不可达时更快触发传送（约 2~3 秒），普通卡地形约 3~5 秒传送回坐垫
+                returnStuckTicks += unreachable ? 20 : 10;
+            }
+
+            if (returnStuckTicks >= RETURN_TELEPORT_STUCK_TICKS) {
+                teleportBackToSeat(level, maid, seatPos);
+                returnStuckTicks = 0;
+                lastReturnProgressPos = null;
+                return;
+            }
+
             walkToward(maid, seatPos, 0.65F, 1);
         }
+    }
+
+    private static void teleportBackToSeat(ServerLevel level, EntityMaid maid, BlockPos seatPos) {
+        level.sendParticles(ParticleTypes.PORTAL, maid.getX(), maid.getY() + 0.8, maid.getZ(), 10, 0.3, 0.4, 0.3, 0.05);
+        maid.getBrain().eraseMemory(MemoryModuleType.WALK_TARGET);
+        maid.getNavigation().stop();
+        maid.setDeltaMovement(Vec3.ZERO);
+        maid.teleportTo(seatPos.getX() + 0.5, seatPos.getY() + 0.5, seatPos.getZ() + 0.5);
+        maid.getSchedulePos().setWorkPos(seatPos);
+        maid.restrictTo(seatPos, 32);
+        if (!SeatBlock.isSeatOccupied(level, seatPos)) {
+            SeatBlock.sitDown(level, seatPos, maid);
+        }
+        level.sendParticles(ParticleTypes.PORTAL, seatPos.getX() + 0.5, seatPos.getY() + 0.8, seatPos.getZ() + 0.5, 10, 0.3, 0.4, 0.3, 0.05);
+        level.playSound(null, seatPos, SoundEvents.ENDERMAN_TELEPORT, SoundSource.NEUTRAL, 0.45F, 1.25F);
     }
 
     private static void walkToward(EntityMaid maid, BlockPos target, float speed, int closeEnough) {
@@ -269,11 +467,11 @@ public class TerminalBehavior extends Behavior<EntityMaid> {
             return;
         }
 
-        BlockPos targetChest = ios.getFirst().chestPos();
-        if (navigateToPointWithTimeout(level, maid, station, data, targetChest, 3.8)) {
+        BlockPos targetPoint = ios.getFirst().navigationTarget(station.getBlockPos());
+        if (navigateToPointWithTimeout(level, maid, station, data, targetPoint, 3.8)) {
             int moved = isDeposit
-                ? WirelessIORouter.depositByStationIO(level, station, maid, order.ioTag())
-                : WirelessIORouter.withdrawByStationIO(level, station, maid, order.ioTag());
+                ? WirelessIORouter.depositByStationIO(level, station, maid, order.ioTag(), order.sourceComputerKey())
+                : WirelessIORouter.withdrawByStationIO(level, station, maid, order.ioTag(), order.sourceComputerKey());
             String key = isDeposit ? "bubble.biocomputer_maid_bridge.deposited" : "bubble.biocomputer_maid_bridge.withdrawn";
             finishOrder(level, maid, data, Component.translatable(key, moved));
         }
@@ -291,9 +489,9 @@ public class TerminalBehavior extends Behavior<EntityMaid> {
             }
             return;
         }
-        BlockPos chestPos = ios.getFirst().chestPos();
-        if (navigateToPointWithTimeout(level, maid, station, data, chestPos, 3.8)) {
-            int moved = WirelessIORouter.depositByStationIO(level, station, maid, order.ioTag());
+        BlockPos targetPoint = ios.getFirst().navigationTarget(station.getBlockPos());
+        if (navigateToPointWithTimeout(level, maid, station, data, targetPoint, 3.8)) {
+            int moved = WirelessIORouter.depositByStationIO(level, station, maid, order.ioTag(), order.sourceComputerKey());
             if (isPostTask) {
                 Component msg = moved > 0
                     ? Component.translatable("bubble.biocomputer_maid_bridge.deposited", moved)
@@ -602,6 +800,7 @@ public class TerminalBehavior extends Behavior<EntityMaid> {
         if (distSqr <= arriveDist * arriveDist) {
             maid.getBrain().eraseMemory(MemoryModuleType.WALK_TARGET);
             lastProgressPos = null;
+            data.setPathStuckTicks(0);
             return true;
         }
 
@@ -625,7 +824,7 @@ public class TerminalBehavior extends Behavior<EntityMaid> {
             if (data.getPathStuckTicks() >= PATH_TIMEOUT_TICKS) {
                 // 不瞬移，放弃当前指令并通知休息站发出布谷鸟音 + 比较器信号 + 跑屏告警
                 station.setAlertState(level, AlertState.UNREACHABLE, maid.getDisplayName().getString());
-                finishOrder(level, maid, data, Component.translatable("bubble.biocomputer_maid_bridge.unreachable"));
+                finishOrderWithOutcome(level, maid, data, OrderTracker.STATUS_FAILED, Component.translatable("bubble.biocomputer_maid_bridge.unreachable"));
                 return false;
             }
         }
@@ -633,6 +832,13 @@ public class TerminalBehavior extends Behavior<EntityMaid> {
     }
 
     private void triggerFullBackpackAlert(ServerLevel level, EntityMaid maid, MaidRestStationBlockEntity station, MaidTerminalData data) {
+        StationTaskOrder oldOrder = data.getActiveOrder();
+        if (oldOrder != null) {
+            SchematicBuildManager.releaseMaidClaims(oldOrder.jobId(), maid.getUUID());
+            OrderTracker.markWorkerDone(oldOrder.batchId(), OrderTracker.STATUS_FAILED);
+        }
+        resetHiddenJobs();
+        activeOrderToken = null;
         stopAllDelegates(level, maid, level.getGameTime());
         data.clearOrder();
         data.setAwaitingFullClear(true);
@@ -651,11 +857,24 @@ public class TerminalBehavior extends Behavior<EntityMaid> {
     }
 
     private void finishOrder(ServerLevel level, EntityMaid maid, MaidTerminalData data, @Nullable Component bubble) {
+        finishOrderWithOutcome(level, maid, data, OrderTracker.STATUS_DONE, bubble);
+    }
+
+    private void finishOrderWithOutcome(ServerLevel level, EntityMaid maid, MaidTerminalData data, String outcome, @Nullable Component bubble) {
+        StationTaskOrder oldOrder = data.getActiveOrder();
+        if (oldOrder != null) {
+            SchematicBuildManager.releaseMaidClaims(oldOrder.jobId(), maid.getUUID());
+            OrderTracker.markWorkerDone(oldOrder.batchId(), outcome);
+        }
+        resetHiddenJobs();
+        activeOrderToken = null;
         stopAllDelegates(level, maid, level.getGameTime());
         data.clearOrder();
         arrivedAtWorkArea = false;
         moveArriveTick = -1L;
         lastProgressPos = null;
+        lastReturnProgressPos = null;
+        returnStuckTicks = 0;
         looseDropChaseTicks = 0;
         lastDropCheckInvCount = -1;
         if (data.getSeatPos() != null) {
@@ -669,6 +888,20 @@ public class TerminalBehavior extends Behavior<EntityMaid> {
         if (bubble != null) {
             maid.getChatBubbleManager().addChatBubble(TextChatBubbleData.type2(bubble));
         }
+    }
+
+    private void resetHiddenJobs() {
+        lumberjackJob.reset();
+        terraformJob.reset();
+        blockInteractJob.reset();
+        courierSortJob.reset();
+    }
+
+    private static String buildOrderToken(StationTaskOrder order, long startTick) {
+        return (order.batchId() != null ? order.batchId().toString() : "none")
+            + ":" + order.createdGameTime()
+            + ":" + startTick
+            + ":" + order.kind().name();
     }
 
     @Nullable

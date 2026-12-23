@@ -1,0 +1,116 @@
+{
+  "name": "随身工坊快递总管",
+  "description": "跨维度精妙背包后勤：支持「空投补货（标签：背包补给）」与「背包卸货（标签：背包收货）」",
+  "author": "官方精选",
+  "program": {
+    "format": "create_biotech.scratch",
+    "version": 7,
+    "commands": [
+      {
+        "op": "create_biotech:flow/startup",
+        "shape": "command",
+        "declaration": true,
+        "x": 20,
+        "y": 16,
+        "bodies": [
+          [
+            {
+              "op": "create_biotech:flow/forever",
+              "mode": "ticks",
+              "shape": "command",
+              "inputs": [
+                { "type": "number", "value": "5" }
+              ],
+              "bodies": [
+                [
+                  {
+                    "op": "create_biotech:flow/if",
+                    "shape": "command",
+                    "inputs": [
+                      {
+                        "op": "biocomputer_maid_bridge:maid_dispatch/wish_received",
+                        "shape": "boolean",
+                        "inputs": [
+                          { "type": "text", "value": "空投补货" }
+                        ]
+                      }
+                    ],
+                    "bodies": [
+                      [
+                        {
+                          "op": "biocomputer_maid_bridge:maid_dispatch/set_dispatch_io_tag",
+                          "shape": "command",
+                          "inputs": [
+                            { "type": "text", "value": "背包补给" }
+                          ]
+                        },
+                        {
+                          "op": "biocomputer_maid_bridge:maid_dispatch/dispatch_hidden_job",
+                          "mode": "courier_sort",
+                          "shape": "command",
+                          "inputs": [
+                            { "type": "text", "value": "默认休息站" },
+                            { "type": "text", "value": "~0,~0,~0" }
+                          ]
+                        },
+                        {
+                          "op": "biocomputer_maid_bridge:maid_dispatch/reply_phone",
+                          "shape": "command",
+                          "inputs": [
+                            { "type": "text", "value": "收到！女仆正在按补给单从仓库配货空投至你的精妙背包~" }
+                          ]
+                        }
+                      ]
+                    ]
+                  },
+                  {
+                    "op": "create_biotech:flow/if",
+                    "shape": "command",
+                    "inputs": [
+                      {
+                        "op": "biocomputer_maid_bridge:maid_dispatch/wish_received",
+                        "shape": "boolean",
+                        "inputs": [
+                          { "type": "text", "value": "背包卸货" }
+                        ]
+                      }
+                    ],
+                    "bodies": [
+                      [
+                        {
+                          "op": "biocomputer_maid_bridge:maid_dispatch/set_dispatch_io_tag",
+                          "shape": "command",
+                          "inputs": [
+                            { "type": "text", "value": "背包收货" }
+                          ]
+                        },
+                        {
+                          "op": "biocomputer_maid_bridge:maid_dispatch/dispatch_hidden_job",
+                          "mode": "courier_sort",
+                          "shape": "command",
+                          "inputs": [
+                            { "type": "text", "value": "默认休息站" },
+                            { "type": "text", "value": "~0,~0,~0" }
+                          ]
+                        },
+                        {
+                          "op": "biocomputer_maid_bridge:maid_dispatch/reply_phone",
+                          "shape": "command",
+                          "inputs": [
+                            { "type": "text", "value": "收到！女仆正在跨维度清点你的精妙背包并搬运回库~" }
+                          ]
+                        }
+                      ]
+                    ]
+                  }
+                ]
+              ]
+            }
+          ]
+        ]
+      }
+    ],
+    "detachedStacks": [],
+    "detachedValues": []
+  }
+}

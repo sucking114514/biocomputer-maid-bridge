@@ -1,0 +1,20 @@
+{
+  "category": "biocomputer_maid_bridge:maid_dispatch",
+  "library": "create_biotech:core",
+  "order": 200,
+  "name": {
+    "translate": "biocomputer_maid_bridge.biocomputing.palette.wish_received"
+  },
+  "label": {
+    "translate": "biocomputer_maid_bridge.biocomputing.block.wish_received"
+  },
+  "shape": "boolean",
+  "operation": "biocomputer_maid_bridge:wish_received",
+  "inputs": [
+    {
+      "id": "wish",
+      "type": "text",
+      "default": "收割这片地"
+    }
+  ]
+}
