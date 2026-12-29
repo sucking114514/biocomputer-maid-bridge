@@ -1150,8 +1150,9 @@ public final class SchematicBuildManager {
                     snapMain.restore(Block.UPDATE_CLIENTS | Block.UPDATE_KNOWN_SHAPE);
                     return false;
                 }
-                var evtMain = new net.neoforged.neoforge.event.level.BlockEvent.EntityPlaceEvent(snapMain, againstMain, actor);
-                var evtPartner = new net.neoforged.neoforge.event.level.BlockEvent.EntityPlaceEvent(snapPartner, againstPartner, actor);
+                var eventActor = HiddenJobSupport.createSyntheticEventActor(level, maid, actor);
+                var evtMain = new net.neoforged.neoforge.event.level.BlockEvent.EntityPlaceEvent(snapMain, againstMain, eventActor);
+                var evtPartner = new net.neoforged.neoforge.event.level.BlockEvent.EntityPlaceEvent(snapPartner, againstPartner, eventActor);
                 net.neoforged.neoforge.common.NeoForge.EVENT_BUS.post(evtMain);
                 net.neoforged.neoforge.common.NeoForge.EVENT_BUS.post(evtPartner);
                 if (evtMain.isCanceled() || evtPartner.isCanceled()) {
@@ -1190,8 +1191,9 @@ public final class SchematicBuildManager {
                     snapMain.restore(Block.UPDATE_CLIENTS | Block.UPDATE_KNOWN_SHAPE);
                     return false;
                 }
-                var evtMain = new net.neoforged.neoforge.event.level.BlockEvent.EntityPlaceEvent(snapMain, againstMain, actor);
-                var evtPartner = new net.neoforged.neoforge.event.level.BlockEvent.EntityPlaceEvent(snapPartner, againstPartner, actor);
+                var eventActor = HiddenJobSupport.createSyntheticEventActor(level, maid, actor);
+                var evtMain = new net.neoforged.neoforge.event.level.BlockEvent.EntityPlaceEvent(snapMain, againstMain, eventActor);
+                var evtPartner = new net.neoforged.neoforge.event.level.BlockEvent.EntityPlaceEvent(snapPartner, againstPartner, eventActor);
                 net.neoforged.neoforge.common.NeoForge.EVENT_BUS.post(evtMain);
                 net.neoforged.neoforge.common.NeoForge.EVENT_BUS.post(evtPartner);
                 if (evtMain.isCanceled() || evtPartner.isCanceled()) {

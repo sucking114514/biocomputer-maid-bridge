@@ -18,6 +18,7 @@ import net.minecraft.core.particles.ParticleTypes;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.level.ServerLevel;
+import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.sounds.SoundSource;
 import net.minecraft.tags.BlockTags;
 import net.minecraft.tags.ItemTags;
@@ -51,6 +52,10 @@ import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.phys.Vec3;
 import net.neoforged.neoforge.capabilities.Capabilities;
 import net.neoforged.neoforge.common.ItemAbilities;
+import net.neoforged.neoforge.common.NeoForge;
+import net.neoforged.neoforge.common.util.FakePlayer;
+import net.neoforged.neoforge.common.util.FakePlayerFactory;
+import net.neoforged.neoforge.event.level.BlockEvent;
 import net.neoforged.neoforge.items.IItemHandler;
 import net.neoforged.neoforge.items.ItemHandlerHelper;
 import org.jetbrains.annotations.Nullable;
@@ -916,16 +921,37 @@ public final class HiddenJobSupport {
     }
 
     /**
+     * 为保护/权限模组兼容事件构造隔离的 {@link FakePlayer} 身份（携带真实玩家 {@code GameProfile} 以保留领地/团队 UUID 判定）。
+     * 该事件仅用于保护/权限模组兼容，绝不可把真实 {@link ServerPlayer} 暴露给会执行玩家动作的监听器（如 FTB Ultimine）。
+     */
+    public static FakePlayer createSyntheticEventActor(ServerLevel level, ServerPlayer actor) {
+        return createSyntheticEventActor(level, null, actor);
+    }
+
+    /**
+     * 同 {@link #createSyntheticEventActor(ServerLevel, ServerPlayer)}，并同步女仆当前坐标到 {@link FakePlayer}。
+     */
+    public static FakePlayer createSyntheticEventActor(ServerLevel level, @Nullable EntityMaid maid, ServerPlayer actor) {
+        FakePlayer eventActor = FakePlayerFactory.get(level, actor.getGameProfile());
+        if (maid != null) {
+            eventActor.setPos(maid.getX(), maid.getY(), maid.getZ());
+        }
+        return eventActor;
+    }
+
+    /**
      * 校验当前自动化女仆是否有权破坏目标方块（要求操作者或主人在线，且通过 mayInteract 与 BlockEvent.BreakEvent）。
+     * 注意：事件仅用于保护/权限模组兼容，必须通过 {@link FakePlayer} 隔离身份，绝不可把真实 {@link ServerPlayer}
+     * 暴露给会执行玩家动作的监听器（如 FTB Ultimine）。
      */
     public static boolean canBreakBlockWithActor(ServerLevel level, EntityMaid maid, BlockPos pos, BlockState state) {
         if (!level.isLoaded(pos) || state.isAir() || state.getDestroySpeed(level, pos) < 0.0F) return false;
-        net.minecraft.server.level.ServerPlayer actor = resolveOnlineOrderActor(level, maid);
+        ServerPlayer actor = resolveOnlineOrderActor(level, maid);
         if (actor == null) return false;
         if (!level.mayInteract(actor, pos)) return false;
-        net.neoforged.neoforge.event.level.BlockEvent.BreakEvent breakEvt =
-            new net.neoforged.neoforge.event.level.BlockEvent.BreakEvent(level, pos, state, actor);
-        net.neoforged.neoforge.common.NeoForge.EVENT_BUS.post(breakEvt);
+        FakePlayer eventActor = createSyntheticEventActor(level, maid, actor);
+        BlockEvent.BreakEvent breakEvt = new BlockEvent.BreakEvent(level, pos, state, eventActor);
+        NeoForge.EVENT_BUS.post(breakEvt);
         return !breakEvt.isCanceled();
     }
 
@@ -1084,12 +1110,13 @@ public final class HiddenJobSupport {
 
     /**
      * 放置方块并播放原生放置音效与轻盈粒子；
-     * 要求在线操作者通过 ServerLevel.mayInteract 与 NeoForge BlockEvent.EntityPlaceEvent（兼容领地保护模组），
+     * 要求在线操作者通过 ServerLevel.mayInteract 与 NeoForge BlockEvent.EntityPlaceEvent（兼容领地保护模组，
+     * 通过 {@link FakePlayer} 隔离事件身份以避免第三方监听器误将女仆放置当作真实玩家动作），
      * 若无权、被事件取消或 setBlock 返回 false，则自动回滚并返回 false 让调用方退还物品。
      */
     public static boolean placeBlockWithEffects(ServerLevel level, EntityMaid maid, BlockPos pos, BlockState targetState) {
         if (!level.isLoaded(pos)) return false;
-        net.minecraft.server.level.ServerPlayer actor = resolveOnlineOrderActor(level, maid);
+        ServerPlayer actor = resolveOnlineOrderActor(level, maid);
         if (actor == null || !level.mayInteract(actor, pos)) {
             return false;
         }
@@ -1099,9 +1126,9 @@ public final class HiddenJobSupport {
         if (!level.setBlock(pos, targetState, Block.UPDATE_ALL)) {
             return false;
         }
-        net.neoforged.neoforge.event.level.BlockEvent.EntityPlaceEvent placeEvt =
-            new net.neoforged.neoforge.event.level.BlockEvent.EntityPlaceEvent(snapshot, placedAgainst, actor);
-        net.neoforged.neoforge.common.NeoForge.EVENT_BUS.post(placeEvt);
+        FakePlayer eventActor = createSyntheticEventActor(level, maid, actor);
+        BlockEvent.EntityPlaceEvent placeEvt = new BlockEvent.EntityPlaceEvent(snapshot, placedAgainst, eventActor);
+        NeoForge.EVENT_BUS.post(placeEvt);
         if (placeEvt.isCanceled()) {
             snapshot.restore(Block.UPDATE_ALL);
             return false;

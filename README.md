@@ -2,7 +2,7 @@
   <img src="src/main/resources/logo.png" alt="Maid Dispatch Hub" width="180" />
 </p>
 
-# 车万女仆：调度中枢 / Maid Dispatch Hub v2.1.0
+# 车万女仆：调度中枢 / Maid Dispatch Hub v2.1.1
 
 > A **Zero-Mixin** Minecraft **1.21.1 NeoForge** addon for **Touhou Little Maid** — build a **2×1×2 Maid Rest Station**, command your squad remotely with the **Progravity OS Wish Terminal**, automate base building, dual-track workshop/factory crafting, 2×2 chunk spiral mining, cross-dimensional armed combat support, and natural-language AI dispatching!
 >
@@ -10,7 +10,7 @@
 
 ![Minecraft](https://img.shields.io/badge/Minecraft-1.21.1-brightgreen)
 ![Loader](https://img.shields.io/badge/Loader-NeoForge%2021.1+-orange)
-![Version](https://img.shields.io/badge/Version-2.1.0-blue)
+![Version](https://img.shields.io/badge/Version-2.1.1-blue)
 [![License](https://img.shields.io/badge/License-MIT-blue)](LICENSE)
 
 ---
@@ -93,7 +93,7 @@
    ./gradlew build
    ```
    （Windows 可执行 `gradlew.bat build`）
-4. 编译产物位于 `build/libs/biocomputer_maid_bridge-2.1.0.jar`。
+4. 编译产物位于 `build/libs/biocomputer_maid_bridge-2.1.1.jar`。
 
 ---
 
