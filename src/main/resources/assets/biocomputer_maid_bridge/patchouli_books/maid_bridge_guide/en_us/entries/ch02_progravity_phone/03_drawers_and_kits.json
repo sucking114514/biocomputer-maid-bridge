@@ -1,0 +1,28 @@
+{
+  "name": "Drawers & Supply Kits",
+  "icon": "minecraft:chest",
+  "category": "biocomputer_maid_bridge:ch02_progravity_phone",
+  "sortnum": 2,
+  "pages": [
+    {
+      "type": "patchouli:text",
+      "title": "Purpose & Overview",
+      "text": "$(sec)Purpose:$() Master smart quick-actions, JEI ghost slots, and reusable Supply Kits!$(br2)$(sec)Two Command Rows:$()$(br)$(li)$(hl)Row 1 (Smart Pin)$(): Auto-surfaces the 4 best commands for your attached schematic, item, or selection.$(br)$(li)$(hl)Row 2 (5 Drawers)$(): $(hl)Engineering / Crafting / Logistics / Tactics / Workspace$()."
+    },
+    {
+      "type": "patchouli:text",
+      "title": "Ghost Slots & Kits",
+      "text": "$(sec)Ghost Slots:$() Drag from your bag or $(hl)JEI$() (or Shift-click from bag). $(tip)Never consumes items$(); right-click clears.$(br2)$(sec)Supply / Kits:$() Click '+Add' or open $(hl)Supply / Kits$() to build reusable kits (e.g. Mining Pack) and combine items into one order!"
+    },
+    {
+      "type": "patchouli:text",
+      "title": "Example",
+      "text": "$(sec)Example:$() Save a 'Mining Pack' kit (64 Torches + 32 Steak + 64 Cobble).$(br2)Whenever you run low underground, click it into your Supply Order and hit 'Restock Backpack'—your maid delivers the full bundle in one trip!"
+    },
+    {
+      "type": "patchouli:text",
+      "title": "Tips & Pitfalls",
+      "text": "$(tip)Tips & Pitfalls:$()$(br)$(li)Your cart stays saved after closing the screen; $(hl)Right-Click Supply/Kits$() to clear it.$(br)$(li)Attaching potions, damaged gear, seeds, raw ores, or stairs auto-pins the matching workshop command on Row 1!"
+    }
+  ]
+}

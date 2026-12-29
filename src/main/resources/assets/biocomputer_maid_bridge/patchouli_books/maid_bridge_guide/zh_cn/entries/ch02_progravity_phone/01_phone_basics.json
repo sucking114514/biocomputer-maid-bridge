@@ -1,0 +1,46 @@
+{
+  "name": "绑定联系人与主界面",
+  "icon": "biocomputer_maid_bridge:progravity_phone",
+  "category": "biocomputer_maid_bridge:ch02_progravity_phone",
+  "sortnum": 0,
+  "pages": [
+    {
+      "type": "patchouli:text",
+      "title": "本章功能与介绍",
+      "text": "$(sec)本章功能：$()合成$(hl)许愿终端（Progravity OS）$()，随时随地给休息站或能工智人派单。$(br2)$(sec)双轨联系人：$()$(br)$(li)可$(hl)直连女仆休息站$()：无需能工智人即可下达全部工程、制造、后勤与战术指令；$(br)$(li)也可加$(item)能工智人$()好友：触发自定义积木与 AI 编程。"
+    },
+    {
+      "type": "patchouli:crafting",
+      "flag": "mod:create",
+      "recipe": "biocomputer_maid_bridge:progravity_phone",
+      "title": "配方（机械动力）",
+      "text": "安装 Create 后，Create 系列配方会替换原版配方。"
+    },
+    {
+      "type": "patchouli:crafting",
+      "flag": "!mod:create",
+      "recipe": "biocomputer_maid_bridge:progravity_phone_standalone",
+      "title": "配方（独立版）",
+      "text": "未安装 Create 时生效（安装 Create 后会替换为 Create 系列配方）。"
+    },
+    {
+      "type": "patchouli:image",
+      "title": "许愿终端主界面",
+      "images": [
+        "biocomputer_maid_bridge:textures/gui/guide/progravity_os_main.png"
+      ],
+      "border": true,
+      "text": "左栏切换联系人；右侧为回执记录、指令抽屉、幽灵槽与背包。"
+    },
+    {
+      "type": "patchouli:text",
+      "title": "使用方法与案例",
+      "text": "$(sec)使用方法：$()$(br)1. 手持终端$(hl)潜行+右键$()女仆休息站（或能工智人）添加联系人。$(br)2. 对空气$(hl)直接右键$()打开主界面，左栏点选目标，底部可「改名」或「删」。$(br2)$(sec)使用案例：$()把主仓、矿场、农场 3 座休息站都绑在同一台手机，随手切换跨区调度！"
+    },
+    {
+      "type": "patchouli:text",
+      "title": "避坑与小贴士",
+      "text": "$(tip)避坑与小贴士：$()$(br)$(li)联系人列表保存在手机物品自身，换新手机需重新潜行绑定。$(br)$(li)左侧卡片实时预览待命人数、工作区数量与跃迁徽章。$(br)$(li)跨维度或远距派单需安装$(l:ch07_warp_support/01_warp_dispatch)隙间跃迁升级$(/l)。"
+    }
+  ]
+}

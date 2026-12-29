@@ -1,0 +1,8 @@
+{
+  "parent": "minecraft:block/cube_bottom_top",
+  "textures": {
+    "top": "biocomputer_maid_bridge:block/creative_workbox_top",
+    "side": "biocomputer_maid_bridge:block/creative_workbox_side",
+    "bottom": "biocomputer_maid_bridge:block/creative_workbox_bottom"
+  }
+}

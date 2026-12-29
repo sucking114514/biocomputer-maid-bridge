@@ -1,0 +1,37 @@
+{
+  "name": "Armory & Air-Drop",
+  "icon": "minecraft:diamond_sword",
+  "category": "biocomputer_maid_bridge:ch07_warp_support",
+  "sortnum": 1,
+  "pages": [
+    {
+      "type": "patchouli:text",
+      "title": "Purpose & 5 Modes",
+      "text": "$(sec)Purpose:$() Air-drop armed maid squads to your side and recall them to auto-return gear!$(br2)$(sec)5 Combat Modes:$() Squad size 1–4, low-HP retreat, and $(hl)Melee / Bow / Crossbow / Danmaku / Firearm$() (Firearm auto-unlocks with TaCZ or other TLM gun mods!)."
+    },
+    {
+      "type": "patchouli:image",
+      "title": "Station Support Tab",
+      "images": [
+        "biocomputer_maid_bridge:textures/gui/guide/station_support_tab.png"
+      ],
+      "border": true,
+      "text": "Warp slot, squad count, mode toggle, armory tag, and 6+1 ghost slots."
+    },
+    {
+      "type": "patchouli:text",
+      "title": "Per-Mode Loadouts",
+      "text": "$(sec)Per-Mode 7-Slot Loadouts:$()$(br)$(li)Melee, Bow, Crossbow, Danmaku & Firearm each store an $(hl)independent loadout$() with strict slot validation!$(br)$(li)Scroll the ammo slot (Shift±64) to set count; low stock splits evenly with an ActionBar alert.$(br)$(li)Recall returns armory gear first, then $(hl)auto-deposits loot$()!"
+    },
+    {
+      "type": "patchouli:text",
+      "title": "How to Use",
+      "text": "$(sec)Prep:$()$(br)1. Put weapons/armor/ammo in a barrel, bind Wireless I/O with tag 'armory'.$(br)2. In Support tab, slot Warp Upgrade, enter 'armory', pick size & mode.$(br2)$(sec)In Combat:$() Tap $(hl)Combat Support$() on your phone to drop; tap $(warn)Withdraw Support$() when done!"
+    },
+    {
+      "type": "patchouli:text",
+      "title": "Example & Tips",
+      "text": "$(sec)Example:$() Ambushed in the Nether? Drop 2 armored TaCZ rifle maids to clear mobs, then tap Withdraw to return every gun and bullet!$(br2)$(tip)Tips:$()$(br)$(li)Auto-targets hostile mobs including cave spiders.$(br)$(li)If your Armory holds multiple TaCZ calibers, pin both gun and ammo in the ghost slots."
+    }
+  ]
+}

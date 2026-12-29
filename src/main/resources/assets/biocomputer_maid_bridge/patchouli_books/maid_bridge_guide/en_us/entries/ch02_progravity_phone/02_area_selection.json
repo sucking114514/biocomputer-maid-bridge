@@ -1,0 +1,28 @@
+{
+  "name": "Selection & Safety",
+  "icon": "minecraft:spyglass",
+  "category": "biocomputer_maid_bridge:ch02_progravity_phone",
+  "sortnum": 1,
+  "pages": [
+    {
+      "type": "patchouli:text",
+      "title": "Purpose & Overview",
+      "text": "$(sec)Purpose:$() Define 3D areas for clearing, filling, mining, and Workspaces.$(br2)$(sec)Overview:$() No mode toggle needed—just $(hl)Sneak + Right-Click$() two corners (max $(hl)32$() per edge), adjust faces mid-air, and stay safe with $(warn)Precious Block Alerts$()."
+    },
+    {
+      "type": "patchouli:text",
+      "title": "How to Use",
+      "text": "$(sec)Controls:$()$(br)$(li)$(hl)Sneak + Right-Click block$(): Pick Corner A, then Corner B.$(br)$(li)$(hl)Ctrl + Right-Click air$(): Pick an air corner without scaffolding!$(br)$(li)$(hl)Ctrl + Scroll$(): Adjust air distance, or push/pull box faces.$(br)$(li)$(hl)Right-Click air$(): Open phone (top bar has Clear Sel)."
+    },
+    {
+      "type": "patchouli:text",
+      "title": "Safety & Example",
+      "text": "$(sec)Safety Guard:$() Destructive orders touching chests, stations, beacons, or ender chests open a warning popup so you can cancel or override.$(br2)$(sec)Example:$() Sneak-click a hill base, aim up and $(hl)Ctrl+Right-Click$() the peak, tune with scroll, and click Terraform Clear!"
+    },
+    {
+      "type": "patchouli:text",
+      "title": "Tips & Pitfalls",
+      "text": "$(tip)Tips & Pitfalls:$()$(br)$(li)Sneak-clicking a station/Biocomputer binds it; click floor/chests for Workspace corners.$(br)$(li)Boxes over 32 per edge are rejected—split large jobs or stack Workspace boxes.$(br)$(li)Bottom-right toggles Selection vs. Feet Position."
+    }
+  ]
+}

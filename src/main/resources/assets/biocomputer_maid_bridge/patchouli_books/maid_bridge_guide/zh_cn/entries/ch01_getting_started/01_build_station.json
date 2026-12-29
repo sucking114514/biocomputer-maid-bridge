@@ -1,0 +1,78 @@
+{
+  "name": "搭建休息站与坐垫",
+  "icon": "biocomputer_maid_bridge:maid_rest_station",
+  "category": "biocomputer_maid_bridge:ch01_getting_started",
+  "sortnum": 0,
+  "pages": [
+    {
+      "type": "patchouli:text",
+      "title": "本章功能与介绍",
+      "text": "$(sec)本章功能：$()搭建女仆小队的大本营——$(hl)女仆休息站$()，并正确摆放待命坐垫。$(br2)$(sec)功能介绍：$()休息站是 2×2 多方块调度中枢：左上动态座钟随世界时间实时走针，绿屏显示待命人数、坐垫、排队与告警。$(br2)周围 5 格内最多识别 $(hl)8 个坐垫$()，同时兼容$(item)机械动力坐垫$()与$(item)车万女仆坐垫$()，可自由混放！"
+    },
+    {
+      "type": "patchouli:crafting",
+      "flag": "mod:create",
+      "recipe": "biocomputer_maid_bridge:maid_rest_station",
+      "title": "配方（机械动力）",
+      "text": "安装 Create 后，Create 系列配方会替换原版配方。底部支持任意木板。"
+    },
+    {
+      "type": "patchouli:crafting",
+      "flag": "!mod:create",
+      "recipe": "biocomputer_maid_bridge:maid_rest_station_standalone",
+      "title": "配方（独立版）",
+      "text": "未安装 Create 时生效（安装 Create 后会替换为 Create 系列配方）。"
+    },
+    {
+      "type": "patchouli:multiblock",
+      "flag": "mod:create",
+      "name": "休息站与坐垫摆放",
+      "multiblock": {
+        "pattern": [
+          [
+            "  ",
+            "1 ",
+            "2 ",
+            "  "
+          ],
+          [
+            "RR",
+            "0 ",
+            "3 ",
+            "BB"
+          ]
+        ],
+        "mapping": {
+          "0": "biocomputer_maid_bridge:maid_rest_station[facing=south,part=bottom_left]",
+          "3": "biocomputer_maid_bridge:maid_rest_station[facing=south,part=bottom_right]",
+          "1": "biocomputer_maid_bridge:maid_rest_station[facing=south,part=top_left]",
+          "2": "biocomputer_maid_bridge:maid_rest_station[facing=south,part=top_right]",
+          "R": "create:red_seat",
+          "B": "create:blue_seat"
+        },
+        "symmetrical": false
+      },
+      "enable_visualize": false,
+      "text": "坐垫放在休息站 5 格内自动识别（车万女仆坐垫同理摆放）。"
+    },
+    {
+      "type": "patchouli:image",
+      "title": "实机布局参考",
+      "images": [
+        "biocomputer_maid_bridge:textures/gui/guide/rest_station_setup.png"
+      ],
+      "border": true,
+      "text": "休息站顶部绿屏实时刷新待命与坐垫数，两侧女仆自动入座。"
+    },
+    {
+      "type": "patchouli:text",
+      "title": "使用方法",
+      "text": "$(sec)使用方法：$()$(br)1. 在平整地面放下 2×2 的$(hl)女仆休息站$()。$(br)2. 在周围 5 格内摆放机械动力坐垫或$(item)车万女仆坐垫$()（最多 8 个）。$(br)3. 右键休息站打开管理页，可在顶部输入站名并点「保存」。$(br2)$(sec)使用案例：$()在主仓库门口放 1 座休息站并摆 4 个坐垫，命名为「主基地」，作为你的首发 4 人基建队。"
+    },
+    {
+      "type": "patchouli:text",
+      "title": "避坑与小贴士",
+      "text": "$(warn)强烈建议强加载区块：$()请务必将$(hl)休息站与全部女仆坐垫$()所在区块保持强加载，避免远距/跨维派单、武装支援与返航时区块休眠！$(br2)$(tip)其他贴士：$()$(br)$(li)已屏蔽 Carry On 防抱坏；认领的车万坐垫不误吸宠物。$(br)$(li)拆坐垫约 1 秒解绑。下一步：$(l:ch01_getting_started/02_enlist_maid)女仆入座$(/l)。"
+    }
+  ]
+}

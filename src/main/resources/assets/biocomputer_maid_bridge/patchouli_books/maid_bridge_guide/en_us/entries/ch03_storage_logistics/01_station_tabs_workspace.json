@@ -1,0 +1,32 @@
+{
+  "name": "8 Tabs & Workspaces",
+  "icon": "minecraft:emerald",
+  "category": "biocomputer_maid_bridge:ch03_storage_logistics",
+  "sortnum": 0,
+  "pages": [
+    {
+      "type": "patchouli:text",
+      "title": "Purpose & 8 Tabs",
+      "text": "$(sec)Purpose:$() Learn all 8 station tabs (2 rows) and stack boxes into a $(hl)Maid Workspace$()!$(br2)$(sec)8 Station Tabs:$()$(br)$(li)$(hl)Squad / Queue / Food / WirelessIO$(): Maids, queue, canteen, tagged chests.$(br)$(li)$(hl)Protect / Factory / Warp / Access$(): 38 slots, crafting, support, permissions."
+    },
+    {
+      "type": "patchouli:image",
+      "title": "Emerald Workspace",
+      "images": [
+        "biocomputer_maid_bridge:textures/gui/guide/workspace_overlay.png"
+      ],
+      "border": true,
+      "text": "Hold your phone to view emerald boxes; left-click any box to remove it."
+    },
+    {
+      "type": "patchouli:text",
+      "title": "How to Use",
+      "text": "$(sec)Why Workspaces matter:$() Storage inside forms your $(hl)shared supply pool$(), while tables, furnaces, and brewing stands auto-index for workshop crafting!$(br2)$(sec)Steps:$()$(br)1. Select your area -> $(hl)Workspace$() -> $(hl)+Add Current Box$() (max 16).$(br)2. $(hl)Left-click$() any green box with the phone to remove it!"
+    },
+    {
+      "type": "patchouli:text",
+      "title": "Example & Tips",
+      "text": "$(sec)Example:$() Stack 3 boxes covering your 1F chests, 2F smelters, and basement storage—sliced async scanning causes zero server lag!$(br2)$(tip)Tips:$()$(br)$(li)Only pure storage joins the shared pool; machine slots stay untouched.$(br)$(li)Box your main warehouse right after placing a station."
+    }
+  ]
+}

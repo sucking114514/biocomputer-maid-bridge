@@ -1,0 +1,29 @@
+{
+  "name": "Maid Blocks Guide",
+  "icon": "minecraft:comparator",
+  "category": "biocomputer_maid_bridge:ch09_biocomputer_automation",
+  "sortnum": 0,
+  "pages": [
+    {
+      "type": "patchouli:text",
+      "title": "Purpose & Blocks",
+      "text": "$(sec)Purpose:$() Connect Rest Stations to Biocomputers for 24/7 autonomous base control!$(br2)$(sec)Maid Dispatch Category:$()$(br)$(li)$(hl)Phone Events$(): On Phone Wish, Reply, Latest Wish Area/Pos/Schematic/Item/Count.$(br)$(li)$(hl)Dispatch Actions$(): Task, Hidden Job, Schematic, Dual-Track Craft, I/O, Move, Recall."
+    },
+    {
+      "type": "patchouli:text",
+      "title": "Sensor Blocks",
+      "text": "$(sec)Sensors Group:$()$(br)$(li)$(hl)Farm Sensors$(): Crops All Mature, Mature Crop Count.$(br)$(li)$(hl)Storage Sensors$(): Container Item Count, Free Slots.$(br)$(li)$(hl)Station Sensors$(): Idle Maids, Queue Size, Alerts, Missing Materials, and Maid Restaurant pending orders!"
+    },
+    {
+      "type": "patchouli:text",
+      "title": "How to Use",
+      "text": "$(sec)Quick Wish Buttons:$()$(br)1. $(hl)Sneak+Right-Click$() a Biocomputer with your phone.$(br)2. Drop $(hl)On Phone Wish$() with a keyword (e.g. 'harvest'), wire actions, and run!$(br)3. Open your phone—a clickable $(hl)'harvest'$() quick button appears automatically above chat!"
+    },
+    {
+      "type": "patchouli:text",
+      "title": "Example & Tips",
+      "text": "$(sec)Example:$() Loop: if Wheat < 128 AND field Mature AND Idle Maids > 0, dispatch Farm and notify your phone!$(br2)$(tip)Tips:$()$(br)$(li)Stopped/errored Biocomputers alert your phone within 1s.$(br)$(li)Or load $(l:ch09_biocomputer_automation/02_official_presets)2 Official Presets$(/l) instead!"
+    }
+  ],
+  "flag": "mod:create_biotech"
+}

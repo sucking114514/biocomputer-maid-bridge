@@ -1,0 +1,38 @@
+{
+  "name": "精妙背包快递升级",
+  "icon": "biocomputer_maid_bridge:courier_upgrade",
+  "category": "biocomputer_maid_bridge:ch03_storage_logistics",
+  "sortnum": 2,
+  "pages": [
+    {
+      "type": "patchouli:text",
+      "title": "本章功能与介绍",
+      "text": "$(sec)本章功能：$()把你身上背的$(item)精妙背包$()变成跨维度顺丰驿站——人在下界/末地也能远程补货或卸战利品！$(br2)$(sec)功能介绍：$()按精妙背包全局 UUID 跨维收发，并且$(hl)自动尊重记忆锁定槽$()，卸货时绝不抽走你记忆锁定的常备物品！"
+    },
+    {
+      "type": "patchouli:crafting",
+      "flag": "mod:create",
+      "recipe": "biocomputer_maid_bridge:courier_upgrade",
+      "title": "配方（机械动力）",
+      "text": "安装 Create 后，Create 系列配方会替换原版配方。"
+    },
+    {
+      "type": "patchouli:crafting",
+      "flag": "!mod:create",
+      "recipe": "biocomputer_maid_bridge:courier_upgrade_standalone",
+      "title": "配方（独立版）",
+      "text": "未安装 Create 时生效（安装 Create 后会替换为 Create 系列配方）。"
+    },
+    {
+      "type": "patchouli:text",
+      "title": "使用方法",
+      "text": "$(sec)单隙间双向收发：$()$(br)1. 把$(hl)「快递升级」$()插进精妙背包升级槽并开侧边页。$(br)2. 放入一枚$(item)隙间$()点$(hl)「绑定此包」$()，取出放休息站并打标签（如「战利品1」「建筑包」）。$(br)3. 手机后勤抽屉顶部可点$(hl)「目标隙间」$()切换具体背包或全部背包！"
+    },
+    {
+      "type": "patchouli:text",
+      "title": "使用案例与避坑",
+      "text": "$(sec)使用案例：$()下界挖矿满包且缺火把：点「从背包卸货」把非锁定战利品抽回主世界仓库，再选火把×64 点「向背包补货」，瞬间到包！$(br2)$(tip)避坑提示：$()$(br)$(li)想保留药水/箭矢？在精妙背包里用$(hl)记忆设置$()锁住那些槽。$(br)$(li)随时可放回快递升级点「解绑」换绑新包。"
+    }
+  ],
+  "flag": "mod:sophisticatedbackpacks"
+}

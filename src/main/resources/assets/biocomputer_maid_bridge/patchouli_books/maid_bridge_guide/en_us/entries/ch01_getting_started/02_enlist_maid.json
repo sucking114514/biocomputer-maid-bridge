@@ -1,0 +1,28 @@
+{
+  "name": "Enlist Maids & Shifts",
+  "icon": "touhou_little_maid:chair",
+  "category": "biocomputer_maid_bridge:ch01_getting_started",
+  "sortnum": 1,
+  "pages": [
+    {
+      "type": "patchouli:text",
+      "title": "Purpose & Overview",
+      "text": "$(sec)Purpose:$() Enlist tamed maids into a Rest Station so they wait on seats for orders.$(br2)$(sec)Overview:$() Uses the $(hl)Rest Station Dispatch$() task. Maids sit during work shifts, depart on orders, and auto-unload then warp straight back to their seat when done!"
+    },
+    {
+      "type": "patchouli:text",
+      "title": "How to Use",
+      "text": "$(sec)4 Steps:$()$(br)1. Bring a standing tamed maid near the Rest Station.$(br)2. Open her GUI and turn ON $(hl)Home Mode$() first.$(br)3. Switch her task to $(hl)Rest Station Dispatch$().$(br)4. Within 2 seconds she claims an empty seat and shows an enlistment bubble!"
+    },
+    {
+      "type": "patchouli:text",
+      "title": "Squad & Food Tab",
+      "text": "$(sec)Squad Tab:$() Check states, switch policy (Round/Order/Random), open maid bags (ESC returns to Squad), or Recall.$(br2)$(sec)Food Tab:$() Stock rations (hopper-friendly); the station evenly shares food every 2s into each maid's Food Slot (max 16)."
+    },
+    {
+      "type": "patchouli:text",
+      "title": "Tips & Pitfalls",
+      "text": "$(warn)Common Pitfalls:$()$(br)$(li)Can't pick Terminal task? Enable $(hl)Home Mode$() first! Switch tasks to unlock Home Mode later.$(br)$(li)Stuck 'Off-Duty' at night? Set the maid's schedule to ALL-DAY.$(br)$(li)Next: $(l:ch02_progravity_phone/01_phone_basics)Progravity OS Phone$(/l)."
+    }
+  ]
+}

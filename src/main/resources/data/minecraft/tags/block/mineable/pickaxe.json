@@ -1,6 +1,7 @@
 {
   "replace": false,
   "values": [
-    "biocomputer_maid_bridge:maid_rest_station"
+    "biocomputer_maid_bridge:maid_rest_station",
+    "biocomputer_maid_bridge:creative_workbox"
   ]
 }

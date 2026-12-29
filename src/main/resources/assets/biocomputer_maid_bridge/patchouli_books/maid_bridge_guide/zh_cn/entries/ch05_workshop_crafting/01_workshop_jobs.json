@@ -1,0 +1,64 @@
+{
+  "name": "全能女仆工坊加工",
+  "icon": "minecraft:crafting_table",
+  "category": "biocomputer_maid_bridge:ch05_workshop_crafting",
+  "sortnum": 0,
+  "pages": [
+    {
+      "type": "patchouli:text",
+      "title": "本章功能与介绍",
+      "text": "$(sec)本章功能：$()让女仆代你操作原版 7 大工坊设备，告别枯燥手搓！$(br2)$(sec)7 项工坊技能：$()把对应方块圈入$(l:ch03_storage_logistics/01_station_tabs_workspace)女仆工作区$(/l)即自动启用：$(br)$(li)$(hl)工作台手搓$()：支持多级递归合成！$(br)$(li)$(hl)智能烧炼$()：矿走高炉、食走烟熏、杂项走熔炉。$(br)$(li)$(hl)切石 / 酿造 / 祛魔 / 修补 / 堆肥$()。"
+    },
+    {
+      "type": "patchouli:multiblock",
+      "name": "全能工坊推荐摆放",
+      "multiblock": {
+        "pattern": [
+          [
+            "   ",
+            "1  ",
+            "2  ",
+            "   ",
+            "   "
+          ],
+          [
+            " TC",
+            "0BA",
+            "3FG",
+            " SP",
+            " MD"
+          ]
+        ],
+        "mapping": {
+          "0": "biocomputer_maid_bridge:maid_rest_station[facing=south,part=bottom_left]",
+          "3": "biocomputer_maid_bridge:maid_rest_station[facing=south,part=bottom_right]",
+          "1": "biocomputer_maid_bridge:maid_rest_station[facing=south,part=top_left]",
+          "2": "biocomputer_maid_bridge:maid_rest_station[facing=south,part=top_right]",
+          "T": "minecraft:crafting_table",
+          "B": "minecraft:blast_furnace[facing=south]",
+          "F": "minecraft:furnace[facing=south]",
+          "S": "minecraft:smoker[facing=south]",
+          "M": "minecraft:stonecutter[facing=south]",
+          "C": "minecraft:chest[facing=south]",
+          "A": "minecraft:anvil[facing=south]",
+          "G": "minecraft:grindstone[facing=south]",
+          "P": "minecraft:brewing_stand",
+          "D": "minecraft:composter"
+        },
+        "symmetrical": false
+      },
+      "enable_visualize": false,
+      "text": "将这排设备与仓库箱一起圈进工作区，7 项工坊技能即刻解锁！"
+    },
+    {
+      "type": "patchouli:text",
+      "title": "使用方法与案例",
+      "text": "$(sec)使用方法：$()$(br)1. 确保设备与原料箱都在工作区内。$(br)2. 从 JEI/背包拖入成品或原料到左下$(hl)物品幽灵槽$()并调数量。$(br)3. 点顶部自动置顶按钮或「制造」抽屉发单！$(br2)$(sec)使用案例：$()拖入 16 个活塞点「工作台手搓」，即使只有原木、圆石、铁与红石，女仆也会自动递归搓完入库！"
+    },
+    {
+      "type": "patchouli:text",
+      "title": "避坑与小贴士",
+      "text": "$(tip)避坑与小贴士：$()$(br)$(li)$(hl)智能烧炼$()支持补给单多物分流（矿→高炉、食→烟熏、杂→熔炉），成品全自动入库。$(br)$(li)$(hl)批量酿造$()超 3 瓶自动分批酿足并归仓，工作台手搓完工同样自动入库。$(br)$(li)$(hl)砂轮/铁砧$()会自动取出工作区待处理装备。"
+    }
+  ]
+}

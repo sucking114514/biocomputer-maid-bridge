@@ -1,0 +1,23 @@
+{
+  "name": "book.biocomputer_maid_bridge.maid_bridge_guide.name",
+  "landing_text": "book.biocomputer_maid_bridge.maid_bridge_guide.landing_text",
+  "version": 1,
+  "creative_tab": "biocomputer_maid_bridge:main",
+  "use_resource_pack": true,
+  "model": "patchouli:book_cyan",
+  "book_texture": "patchouli:textures/gui/book_cyan.png",
+  "show_progress": false,
+  "i18n": false,
+  "text_color": "1E2B38",
+  "header_color": "0D5C75",
+  "nameplate_color": "0F4C5C",
+  "link_color": "0E7490",
+  "link_hover_color": "0891B2",
+  "macros": {
+    "$(hl)": "$(#0D5C75)$(bold)",
+    "$(item)": "$(#1D4ED8)",
+    "$(warn)": "$(#B91C1C)$(bold)",
+    "$(tip)": "$(#0F766E)$(bold)",
+    "$(sec)": "$(#0F4C5C)$(bold)"
+  }
+}

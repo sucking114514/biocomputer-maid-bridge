@@ -1,0 +1,23 @@
+{
+  "name": "Utility Base Ops",
+  "icon": "minecraft:torch",
+  "category": "biocomputer_maid_bridge:ch04_base_construction",
+  "sortnum": 2,
+  "pages": [
+    {
+      "type": "patchouli:text",
+      "title": "Purpose & 4 Ops",
+      "text": "$(sec)Purpose:$() Automate 4 tedious base chores with one tap!$(br2)$(sec)4 Operations:$()$(br)$(li)$(hl)Light Area$() (Eng): Places torches evenly to keep light >= 7.$(br)$(li)$(hl)Farm Setup$() (Eng): Tills dirt, digs/fills center water, plants seeds.$(br)$(li)$(hl)Loot Sweep / Chest Relocate$() (Log): Vacuums drops or moves old chests!"
+    },
+    {
+      "type": "patchouli:text",
+      "title": "How to Use & Example",
+      "text": "$(sec)How to Use:$()$(br)1. Select dark area -> Light Area.$(br)2. Select dirt + attach seeds (have hoe & water) -> Farm Setup.$(br)3. Put new storage in Workspace, select $(hl)old chests$() -> Logistics -> $(hl)Chest Relocate$()!$(br2)$(sec)Example:$() Box 20 starter chests and hit Chest Relocate to move bases effortlessly."
+    },
+    {
+      "type": "patchouli:text",
+      "title": "Tips & Pitfalls",
+      "text": "$(tip)Tips & Pitfalls:$()$(br)$(li)Chest Relocate empties chests without breaking them.$(br)$(li)Use Loot Sweep after big demolitions before drops despawn.$(br)$(li)Stock torches in your Workspace (or enable handcrafting)."
+    }
+  ]
+}

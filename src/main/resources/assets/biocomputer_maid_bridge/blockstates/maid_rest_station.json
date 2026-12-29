@@ -8,6 +8,10 @@
       "model": "biocomputer_maid_bridge:block/maid_rest_station_bottom_left",
       "y": 180
     },
+    "alert=missing_supply,facing=north,part=bottom_left": {
+      "model": "biocomputer_maid_bridge:block/maid_rest_station_bottom_left",
+      "y": 180
+    },
     "alert=unreachable,facing=north,part=bottom_left": {
       "model": "biocomputer_maid_bridge:block/maid_rest_station_bottom_left",
       "y": 180
@@ -20,27 +24,39 @@
       "model": "biocomputer_maid_bridge:block/maid_rest_station_bottom_right",
       "y": 180
     },
+    "alert=missing_supply,facing=north,part=bottom_right": {
+      "model": "biocomputer_maid_bridge:block/maid_rest_station_bottom_right",
+      "y": 180
+    },
     "alert=unreachable,facing=north,part=bottom_right": {
       "model": "biocomputer_maid_bridge:block/maid_rest_station_bottom_right",
       "y": 180
     },
     "alert=none,facing=north,part=top_left": {
-      "model": "create:block/cuckoo_clock/item",
-      "y": 90
+      "model": "biocomputer_maid_bridge:block/maid_rest_station_top_left",
+      "y": 180
     },
     "alert=full,facing=north,part=top_left": {
-      "model": "create:block/cuckoo_clock/item",
-      "y": 90
+      "model": "biocomputer_maid_bridge:block/maid_rest_station_top_left",
+      "y": 180
+    },
+    "alert=missing_supply,facing=north,part=top_left": {
+      "model": "biocomputer_maid_bridge:block/maid_rest_station_top_left",
+      "y": 180
     },
     "alert=unreachable,facing=north,part=top_left": {
-      "model": "create:block/cuckoo_clock/item",
-      "y": 90
+      "model": "biocomputer_maid_bridge:block/maid_rest_station_top_left",
+      "y": 180
     },
     "alert=none,facing=north,part=top_right": {
       "model": "biocomputer_maid_bridge:block/maid_rest_station_top_right_none",
       "y": 180
     },
     "alert=full,facing=north,part=top_right": {
+      "model": "biocomputer_maid_bridge:block/maid_rest_station_top_right_full",
+      "y": 180
+    },
+    "alert=missing_supply,facing=north,part=top_right": {
       "model": "biocomputer_maid_bridge:block/maid_rest_station_top_right_full",
       "y": 180
     },
@@ -56,6 +72,10 @@
       "model": "biocomputer_maid_bridge:block/maid_rest_station_bottom_left",
       "y": 0
     },
+    "alert=missing_supply,facing=south,part=bottom_left": {
+      "model": "biocomputer_maid_bridge:block/maid_rest_station_bottom_left",
+      "y": 0
+    },
     "alert=unreachable,facing=south,part=bottom_left": {
       "model": "biocomputer_maid_bridge:block/maid_rest_station_bottom_left",
       "y": 0
@@ -68,27 +88,39 @@
       "model": "biocomputer_maid_bridge:block/maid_rest_station_bottom_right",
       "y": 0
     },
+    "alert=missing_supply,facing=south,part=bottom_right": {
+      "model": "biocomputer_maid_bridge:block/maid_rest_station_bottom_right",
+      "y": 0
+    },
     "alert=unreachable,facing=south,part=bottom_right": {
       "model": "biocomputer_maid_bridge:block/maid_rest_station_bottom_right",
       "y": 0
     },
     "alert=none,facing=south,part=top_left": {
-      "model": "create:block/cuckoo_clock/item",
-      "y": 270
+      "model": "biocomputer_maid_bridge:block/maid_rest_station_top_left",
+      "y": 0
     },
     "alert=full,facing=south,part=top_left": {
-      "model": "create:block/cuckoo_clock/item",
-      "y": 270
+      "model": "biocomputer_maid_bridge:block/maid_rest_station_top_left",
+      "y": 0
+    },
+    "alert=missing_supply,facing=south,part=top_left": {
+      "model": "biocomputer_maid_bridge:block/maid_rest_station_top_left",
+      "y": 0
     },
     "alert=unreachable,facing=south,part=top_left": {
-      "model": "create:block/cuckoo_clock/item",
-      "y": 270
+      "model": "biocomputer_maid_bridge:block/maid_rest_station_top_left",
+      "y": 0
     },
     "alert=none,facing=south,part=top_right": {
       "model": "biocomputer_maid_bridge:block/maid_rest_station_top_right_none",
       "y": 0
     },
     "alert=full,facing=south,part=top_right": {
+      "model": "biocomputer_maid_bridge:block/maid_rest_station_top_right_full",
+      "y": 0
+    },
+    "alert=missing_supply,facing=south,part=top_right": {
       "model": "biocomputer_maid_bridge:block/maid_rest_station_top_right_full",
       "y": 0
     },
@@ -104,6 +136,10 @@
       "model": "biocomputer_maid_bridge:block/maid_rest_station_bottom_left",
       "y": 270
     },
+    "alert=missing_supply,facing=east,part=bottom_left": {
+      "model": "biocomputer_maid_bridge:block/maid_rest_station_bottom_left",
+      "y": 270
+    },
     "alert=unreachable,facing=east,part=bottom_left": {
       "model": "biocomputer_maid_bridge:block/maid_rest_station_bottom_left",
       "y": 270
@@ -116,27 +152,39 @@
       "model": "biocomputer_maid_bridge:block/maid_rest_station_bottom_right",
       "y": 270
     },
+    "alert=missing_supply,facing=east,part=bottom_right": {
+      "model": "biocomputer_maid_bridge:block/maid_rest_station_bottom_right",
+      "y": 270
+    },
     "alert=unreachable,facing=east,part=bottom_right": {
       "model": "biocomputer_maid_bridge:block/maid_rest_station_bottom_right",
       "y": 270
     },
     "alert=none,facing=east,part=top_left": {
-      "model": "create:block/cuckoo_clock/item",
-      "y": 180
+      "model": "biocomputer_maid_bridge:block/maid_rest_station_top_left",
+      "y": 270
     },
     "alert=full,facing=east,part=top_left": {
-      "model": "create:block/cuckoo_clock/item",
-      "y": 180
+      "model": "biocomputer_maid_bridge:block/maid_rest_station_top_left",
+      "y": 270
+    },
+    "alert=missing_supply,facing=east,part=top_left": {
+      "model": "biocomputer_maid_bridge:block/maid_rest_station_top_left",
+      "y": 270
     },
     "alert=unreachable,facing=east,part=top_left": {
-      "model": "create:block/cuckoo_clock/item",
-      "y": 180
+      "model": "biocomputer_maid_bridge:block/maid_rest_station_top_left",
+      "y": 270
     },
     "alert=none,facing=east,part=top_right": {
       "model": "biocomputer_maid_bridge:block/maid_rest_station_top_right_none",
       "y": 270
     },
     "alert=full,facing=east,part=top_right": {
+      "model": "biocomputer_maid_bridge:block/maid_rest_station_top_right_full",
+      "y": 270
+    },
+    "alert=missing_supply,facing=east,part=top_right": {
       "model": "biocomputer_maid_bridge:block/maid_rest_station_top_right_full",
       "y": 270
     },
@@ -152,6 +200,10 @@
       "model": "biocomputer_maid_bridge:block/maid_rest_station_bottom_left",
       "y": 90
     },
+    "alert=missing_supply,facing=west,part=bottom_left": {
+      "model": "biocomputer_maid_bridge:block/maid_rest_station_bottom_left",
+      "y": 90
+    },
     "alert=unreachable,facing=west,part=bottom_left": {
       "model": "biocomputer_maid_bridge:block/maid_rest_station_bottom_left",
       "y": 90
@@ -164,27 +216,39 @@
       "model": "biocomputer_maid_bridge:block/maid_rest_station_bottom_right",
       "y": 90
     },
+    "alert=missing_supply,facing=west,part=bottom_right": {
+      "model": "biocomputer_maid_bridge:block/maid_rest_station_bottom_right",
+      "y": 90
+    },
     "alert=unreachable,facing=west,part=bottom_right": {
       "model": "biocomputer_maid_bridge:block/maid_rest_station_bottom_right",
       "y": 90
     },
     "alert=none,facing=west,part=top_left": {
-      "model": "create:block/cuckoo_clock/item",
-      "y": 0
+      "model": "biocomputer_maid_bridge:block/maid_rest_station_top_left",
+      "y": 90
     },
     "alert=full,facing=west,part=top_left": {
-      "model": "create:block/cuckoo_clock/item",
-      "y": 0
+      "model": "biocomputer_maid_bridge:block/maid_rest_station_top_left",
+      "y": 90
+    },
+    "alert=missing_supply,facing=west,part=top_left": {
+      "model": "biocomputer_maid_bridge:block/maid_rest_station_top_left",
+      "y": 90
     },
     "alert=unreachable,facing=west,part=top_left": {
-      "model": "create:block/cuckoo_clock/item",
-      "y": 0
+      "model": "biocomputer_maid_bridge:block/maid_rest_station_top_left",
+      "y": 90
     },
     "alert=none,facing=west,part=top_right": {
       "model": "biocomputer_maid_bridge:block/maid_rest_station_top_right_none",
       "y": 90
     },
     "alert=full,facing=west,part=top_right": {
+      "model": "biocomputer_maid_bridge:block/maid_rest_station_top_right_full",
+      "y": 90
+    },
+    "alert=missing_supply,facing=west,part=top_right": {
       "model": "biocomputer_maid_bridge:block/maid_rest_station_top_right_full",
       "y": 90
     },

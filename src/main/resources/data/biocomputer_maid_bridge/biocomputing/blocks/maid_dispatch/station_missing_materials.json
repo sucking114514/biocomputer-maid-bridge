@@ -1,0 +1,20 @@
+{
+  "category": "biocomputer_maid_bridge:maid_dispatch",
+  "library": "create_biotech:core",
+  "order": 152,
+  "name": {
+    "translate": "biocomputer_maid_bridge.biocomputing.palette.station_missing_materials"
+  },
+  "label": {
+    "translate": "biocomputer_maid_bridge.biocomputing.block.station_missing_materials"
+  },
+  "shape": "boolean",
+  "operation": "biocomputer_maid_bridge:station_missing_materials",
+  "inputs": [
+    {
+      "id": "station",
+      "type": "text",
+      "default": "默认休息站"
+    }
+  ]
+}

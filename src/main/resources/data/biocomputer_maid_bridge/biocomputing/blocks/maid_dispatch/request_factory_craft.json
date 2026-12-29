@@ -1,0 +1,30 @@
+{
+  "category": "biocomputer_maid_bridge:maid_dispatch",
+  "library": "create_biotech:core",
+  "order": 46,
+  "name": {
+    "translate": "biocomputer_maid_bridge.biocomputing.palette.request_factory_craft"
+  },
+  "label": {
+    "translate": "biocomputer_maid_bridge.biocomputing.block.request_factory_craft"
+  },
+  "shape": "command",
+  "operation": "biocomputer_maid_bridge:request_factory_craft",
+  "inputs": [
+    {
+      "id": "station",
+      "type": "text",
+      "default": "默认休息站"
+    },
+    {
+      "id": "item",
+      "type": "text",
+      "default": "minecraft:torch"
+    },
+    {
+      "id": "count",
+      "type": "number",
+      "default": 16
+    }
+  ]
+}

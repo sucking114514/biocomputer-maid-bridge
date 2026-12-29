@@ -1,0 +1,46 @@
+{
+  "name": "Factory Cards",
+  "icon": "biocomputer_maid_bridge:factory_contract_card",
+  "category": "biocomputer_maid_bridge:ch05_workshop_crafting",
+  "sortnum": 1,
+  "pages": [
+    {
+      "type": "patchouli:text",
+      "title": "Purpose & Policies",
+      "text": "$(sec)Purpose:$() Link automated production lines to your station so maids trigger crafting automatically when short on stock!$(br2)$(sec)Factory Policies:$()$(br)$(li)$(hl)Off / Factory First / Handcraft First$();$(br)$(li)$(hl)Fallback to Handcraft$(): Falls back to Workbench crafting if no Factory Card matches."
+    },
+    {
+      "type": "patchouli:crafting",
+      "flag": "mod:create",
+      "recipe": "biocomputer_maid_bridge:factory_contract_card",
+      "title": "Recipe (Create)",
+      "text": "With Create installed, Create recipes replace vanilla recipes."
+    },
+    {
+      "type": "patchouli:crafting",
+      "flag": "!mod:create",
+      "recipe": "biocomputer_maid_bridge:factory_contract_card_standalone",
+      "title": "Recipe (Standalone)",
+      "text": "Used without Create (replaced by Create recipes when Create is installed)."
+    },
+    {
+      "type": "patchouli:image",
+      "title": "Station Factory Tab",
+      "images": [
+        "biocomputer_maid_bridge:textures/gui/guide/station_factory_tab.png"
+      ],
+      "border": true,
+      "text": "Configure policies, Frogport address, and 6 Factory Card slots."
+    },
+    {
+      "type": "patchouli:text",
+      "title": "Clipboard & JEI Import",
+      "text": "$(sec)Container Lines:$()$(br)1. $(hl)Right-Click$() chests for Inputs (A/B/C…), $(hl)Sneak+Right-Click$() for Outputs (Z/Y/X…). Left-click a highlighted box to unbind; aiming shows a HUD tag!$(br)2. Right-click air to open the $(hl)Clipboard$(), press JEI $(hl)+$() to import recipes, drag items to ports, and scroll counts (below 1 = Reusable)."
+    },
+    {
+      "type": "patchouli:text",
+      "title": "Example & Tips",
+      "text": "$(sec)Production & Create 6.0:$() Slot the card in the Factory tab and tap Factory Produce on your phone; maids feed batches and wait until outputs complete. Right-click Create 6.0 Gauges for Frogport orders.$(br2)$(tip)Tip:$() Mark catalysts/molds as Reusable so they are never consumed."
+    }
+  ]
+}

@@ -1,0 +1,64 @@
+{
+  "name": "All-in-One Workshop",
+  "icon": "minecraft:crafting_table",
+  "category": "biocomputer_maid_bridge:ch05_workshop_crafting",
+  "sortnum": 0,
+  "pages": [
+    {
+      "type": "patchouli:text",
+      "title": "Purpose & 7 Skills",
+      "text": "$(sec)Purpose:$() Let maids run 7 vanilla crafting stations remotely!$(br2)$(sec)7 Workshop Skills:$() Box these blocks into your $(l:ch03_storage_logistics/01_station_tabs_workspace)Workspace$(/l):$(br)$(li)$(hl)Workbench Craft$(): Full recursive crafting!$(br)$(li)$(hl)Smart Smelt$(): Blast Furnace / Smoker / Furnace auto-routing.$(br)$(li)$(hl)Stonecut / Brew / Grind / Anvil / Compost$()."
+    },
+    {
+      "type": "patchouli:multiblock",
+      "name": "Workshop Layout",
+      "multiblock": {
+        "pattern": [
+          [
+            "   ",
+            "1  ",
+            "2  ",
+            "   ",
+            "   "
+          ],
+          [
+            " TC",
+            "0BA",
+            "3FG",
+            " SP",
+            " MD"
+          ]
+        ],
+        "mapping": {
+          "0": "biocomputer_maid_bridge:maid_rest_station[facing=south,part=bottom_left]",
+          "3": "biocomputer_maid_bridge:maid_rest_station[facing=south,part=bottom_right]",
+          "1": "biocomputer_maid_bridge:maid_rest_station[facing=south,part=top_left]",
+          "2": "biocomputer_maid_bridge:maid_rest_station[facing=south,part=top_right]",
+          "T": "minecraft:crafting_table",
+          "B": "minecraft:blast_furnace[facing=south]",
+          "F": "minecraft:furnace[facing=south]",
+          "S": "minecraft:smoker[facing=south]",
+          "M": "minecraft:stonecutter[facing=south]",
+          "C": "minecraft:chest[facing=south]",
+          "A": "minecraft:anvil[facing=south]",
+          "G": "minecraft:grindstone[facing=south]",
+          "P": "minecraft:brewing_stand",
+          "D": "minecraft:composter"
+        },
+        "symmetrical": false
+      },
+      "enable_visualize": false,
+      "text": "Box these stations and chests into your Workspace to unlock all 7 jobs!"
+    },
+    {
+      "type": "patchouli:text",
+      "title": "How to Use & Example",
+      "text": "$(sec)How to Use:$()$(br)1. Put workstations & materials inside your Workspace.$(br)2. Drag target item from JEI/bag into the $(hl)Item Ghost Slot$() and set count.$(br)3. Click the pinned quick button or $(hl)Crafting$() drawer!$(br2)$(sec)Example:$() Drag 16 Pistons and click Workbench Craft—maids recursively craft planks and finish all 16!"
+    },
+    {
+      "type": "patchouli:text",
+      "title": "Tips & Pitfalls",
+      "text": "$(tip)Tips & Pitfalls:$()$(br)$(li)$(hl)Smart Smelt$() routes multi-item supply orders across Blast/Smoker/Furnace and stores all outputs.$(br)$(li)$(hl)Brew Potion$() auto-batches orders over 3 bottles; Workbench outputs auto-deposit too.$(br)$(li)$(hl)Grind/Anvil$() pulls gear from Workspace chests."
+    }
+  ]
+}

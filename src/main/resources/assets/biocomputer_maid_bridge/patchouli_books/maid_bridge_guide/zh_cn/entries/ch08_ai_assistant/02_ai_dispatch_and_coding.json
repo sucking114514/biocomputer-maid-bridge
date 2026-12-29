@@ -1,0 +1,32 @@
+{
+  "name": "自然派单与 AI 编程",
+  "icon": "minecraft:writable_book",
+  "category": "biocomputer_maid_bridge:ch08_ai_assistant",
+  "sortnum": 1,
+  "pages": [
+    {
+      "type": "patchouli:text",
+      "title": "本章功能与介绍",
+      "text": "$(sec)本章功能：$()懒得翻抽屉或不会拼积木？直接用大白话给 Progravity AI 下需求！$(br2)$(sec)双模式助手：$()点顶部切换$(hl)「AI模式已开」$()：$(br)$(li)选$(hl)休息站$()：大白话拆解并自动派单；$(br)$(li)选$(hl)能工智人$()（需生物科技）：AI 自动写 Scratch 积木并执行离线校验与自修复！"
+    },
+    {
+      "type": "patchouli:image",
+      "title": "多行提示词大窗",
+      "images": [
+        "biocomputer_maid_bridge:textures/gui/guide/ai_composer_panel.png"
+      ],
+      "border": true,
+      "text": "点底部预览框弹出宽敞多行大窗，支持换行、存草稿与 Ctrl+Enter 发送。"
+    },
+    {
+      "type": "patchouli:text",
+      "title": "使用方法",
+      "text": "$(sec)操作步骤：$()$(br)1. 手机顶部切为$(hl)「AI模式已开」$()（点 $(hl)?$() 可一键填入示例词）。$(br)2. 点底部栏展开大窗写需求，按 $(hl)Ctrl+Enter$() 发送；多步骤任务默认$(hl)串行排队$()防抢活！$(br)3. 休息站返回方案后可点「执行」或$(hl)「✎ 修改方案」$()迭代；左键聊天气泡可$(hl)「↺ 撤回并编辑」$()！"
+    },
+    {
+      "type": "patchouli:text",
+      "title": "使用案例与避坑",
+      "text": "$(sec)使用案例：$()框选草地对休息站说「先推平再补火把」或「中间挖坑倒水种土豆」，AI 自动串行拆单！能工智人模式校验绿灯后支持「写入并启动 / 存为预设 / 回滚旧程序」。$(br2)$(tip)避坑：$()返回聊天自动保草稿；测试连通会校验所填 Model 是否在模型列表内。"
+    }
+  ]
+}

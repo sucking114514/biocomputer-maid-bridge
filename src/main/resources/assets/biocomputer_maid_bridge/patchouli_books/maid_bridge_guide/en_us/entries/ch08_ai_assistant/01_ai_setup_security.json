@@ -1,0 +1,23 @@
+{
+  "name": "Local AI Setup",
+  "icon": "minecraft:amethyst_shard",
+  "category": "biocomputer_maid_bridge:ch08_ai_assistant",
+  "sortnum": 0,
+  "pages": [
+    {
+      "type": "patchouli:text",
+      "title": "Purpose & Privacy",
+      "text": "$(sec)Purpose:$() Connect DeepSeek, OpenAI, or local Ollama APIs inside Progravity OS!$(br2)$(sec)Privacy Guarantee:$()$(br)$(li)Stored strictly in your local $(hl)client.toml$() config;$(br)$(li)Masked by default in UI (toggleable) and $(warn)NEVER saved in worlds, sent to servers, or logged$()!"
+    },
+    {
+      "type": "patchouli:text",
+      "title": "How to Use",
+      "text": "$(sec)3 Steps:$()$(br)1. Open your phone and click $(hl)AI Setup$() top-right.$(br)2. Fill Base URL (e.g. https://api.deepseek.com/v1 or http://localhost:11434/v1), Model (e.g. deepseek-chat), and API Key.$(br)3. Click $(hl)Test Connection$(), then Save!"
+    },
+    {
+      "type": "patchouli:text",
+      "title": "Example & Tips",
+      "text": "$(sec)Example:$() Use DeepSeek API for penny-cheap coding, or local Ollama for free offline AI!$(br2)$(tip)Tips:$()$(br)$(li)Check the trailing /v1 and model spelling if testing fails.$(br)$(li)Exclude your personal client.toml when sharing modpacks."
+    }
+  ]
+}

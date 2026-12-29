@@ -1,0 +1,29 @@
+{
+  "name": "2 Official Presets",
+  "icon": "minecraft:book",
+  "category": "biocomputer_maid_bridge:ch09_biocomputer_automation",
+  "sortnum": 1,
+  "pages": [
+    {
+      "type": "patchouli:text",
+      "title": "Purpose & Overview",
+      "text": "$(sec)Purpose:$() Load 2 official automation presets with zero coding, and save your own or AI-written programs for reuse!$(br2)$(sec)Streamlined Library:$() Everyday building & backpack courier are now built right into Rest Station direct controls, keeping presets focused on true automation."
+    },
+    {
+      "type": "patchouli:text",
+      "title": "Included Presets",
+      "text": "1. $(hl)Agri-Forester Manager$(): Auto-harvests mature crops on a timer plus ranch/forestry quick wishes.$(br2)2. $(hl)Maid Restaurant Manager$(): Basic soft-compat preset watching pending cooking/serving orders to dispatch Chefs & Waiters (deeper support planned later)."
+    },
+    {
+      "type": "patchouli:text",
+      "title": "How to Use",
+      "text": "$(sec)Load Preset:$()$(br)1. Open your Biocomputer GUI and click $(hl)Presets$().$(br)2. Pick an official preset and click $(hl)Load$()!$(br)3. Update the Rest Station name if needed and hit Run.$(br2)$(sec)Save Yours:$() Type name & note, then click $(hl)Save Current$()."
+    },
+    {
+      "type": "patchouli:text",
+      "title": "Example & Tips",
+      "text": "$(sec)Example:$() Load Agri-Forester Manager, set your station name & field coords, and enjoy fully automatic crop harvesting!$(br2)$(tip)Tips:$() Loading overwrites the canvas—save a backup first; AI-written programs can also be saved here!"
+    }
+  ],
+  "flag": "mod:create_biotech"
+}

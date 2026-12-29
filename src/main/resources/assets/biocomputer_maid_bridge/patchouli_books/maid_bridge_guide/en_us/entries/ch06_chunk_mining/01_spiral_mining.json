@@ -1,0 +1,28 @@
+{
+  "name": "Chunk Spiral Mining",
+  "icon": "minecraft:diamond_pickaxe",
+  "category": "biocomputer_maid_bridge:ch06_chunk_mining",
+  "sortnum": 0,
+  "pages": [
+    {
+      "type": "patchouli:text",
+      "title": "Purpose & Engine",
+      "text": "$(sec)Purpose:$() Excavate deep mines down to minHeight + 6 (Overworld Y=-58)!$(br2)$(sec)Two-Stage Mining:$()$(br)$(li)1. $(hl)Ring Spiral Stairs$(): Carves 1x3 stairs 1 block inside chunk borders, placing wall torches every 3 steps (up to 2x2 chunks serially).$(br)$(li)2. $(hl)Branch Vein-Mine$(): Pre-scans ores, digs 1x2 branches, and shapeless vein-mines stone & deepslate variants together!"
+    },
+    {
+      "type": "patchouli:text",
+      "title": "How to Use",
+      "text": "$(sec)How to Use:$()$(br)1. Stock $(hl)pickaxes, torches, and cobblestone$() (maids keep 1 stack as stepping stones and restock torches during unload).$(br)2. Select the horizontal chunks on the surface (max 2x2 chunks; 1–2 high).$(br)3. Open the phone and click $(hl)Chunk Mining$()."
+    },
+    {
+      "type": "patchouli:text",
+      "title": "Safety & Retreat",
+      "text": "$(sec)Underground Safety:$()$(br)$(li)Never digs directly beneath feet; replaces falling roadbeds with cobble and seals all 6 faces of fluids.$(br)$(li)At any HP, being $(warn)targeted or hit$() by hostile mobs (e.g. Fairies) triggers instant warp retreat with a phone alert!$(br)$(li)Resumes cleanly across reloads and warps home when finished!"
+    },
+    {
+      "type": "patchouli:text",
+      "title": "Tips & Pitfalls",
+      "text": "$(tip)Tips & Pitfalls:$()$(br)$(li)With Chapter 7's $(l:ch07_warp_support/01_warp_dispatch)Warp Upgrade$(/l), full-bag unloads record exact underground coords, warp to unload, and warp right back!$(br)$(li)Without Warp, maids walk up/down the stairs to unload.$(br)$(li)Avoid mining above underground base rooms."
+    }
+  ]
+}

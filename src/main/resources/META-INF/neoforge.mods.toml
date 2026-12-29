@@ -8,6 +8,7 @@ version="${mod_version}"
 displayName="${mod_name}"
 logoFile="logo.png"
 authors="${mod_authors}"
+credits="${mod_credits}"
 description='''${mod_description}'''
 
 [[dependencies.${mod_id}]]
@@ -25,22 +26,50 @@ ordering="NONE"
 side="BOTH"
 
 [[dependencies.${mod_id}]]
-modId="create"
+modId="touhou_little_maid"
 type="required"
+versionRange="[1.5.0,)"
+ordering="AFTER"
+side="BOTH"
+
+[[dependencies.${mod_id}]]
+modId="create"
+type="optional"
 versionRange="[6.0.0,)"
 ordering="AFTER"
 side="BOTH"
 
 [[dependencies.${mod_id}]]
 modId="create_biotech"
-type="required"
+type="optional"
 versionRange="[2.2.0,)"
 ordering="AFTER"
 side="BOTH"
 
 [[dependencies.${mod_id}]]
-modId="touhou_little_maid"
-type="required"
-versionRange="[1.5.0,)"
+modId="sophisticatedbackpacks"
+type="optional"
+versionRange="[3.26.27,)"
 ordering="AFTER"
 side="BOTH"
+
+[[dependencies.${mod_id}]]
+modId="sophisticatedcore"
+type="optional"
+versionRange="[1.5.47,)"
+ordering="AFTER"
+side="BOTH"
+
+[[dependencies.${mod_id}]]
+modId="patchouli"
+type="optional"
+versionRange="[1.21-87,)"
+ordering="AFTER"
+side="BOTH"
+
+[[dependencies.${mod_id}]]
+modId="jei"
+type="optional"
+versionRange="[19.0.0,)"
+ordering="AFTER"
+side="CLIENT"

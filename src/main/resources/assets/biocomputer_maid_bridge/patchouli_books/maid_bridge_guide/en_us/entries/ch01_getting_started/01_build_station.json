@@ -1,0 +1,78 @@
+{
+  "name": "Build a Rest Station",
+  "icon": "biocomputer_maid_bridge:maid_rest_station",
+  "category": "biocomputer_maid_bridge:ch01_getting_started",
+  "sortnum": 0,
+  "pages": [
+    {
+      "type": "patchouli:text",
+      "title": "Purpose & Overview",
+      "text": "$(sec)Purpose:$() Set up your squad hub—the $(hl)Maid Rest Station$()—and standby seats.$(br2)$(sec)Overview:$() A 2x2 multiblock hub with a live world-time clock and LED screen showing ready maids, seats, queue, and alerts.$(br2)Detects up to $(hl)8 seats$() within 5 blocks, supporting $(item)Create Seats$() and $(item)TLM Chairs$(), even mixed!"
+    },
+    {
+      "type": "patchouli:crafting",
+      "flag": "mod:create",
+      "recipe": "biocomputer_maid_bridge:maid_rest_station",
+      "title": "Recipe (Create)",
+      "text": "With Create installed, Create recipes replace vanilla recipes. Any planks work below."
+    },
+    {
+      "type": "patchouli:crafting",
+      "flag": "!mod:create",
+      "recipe": "biocomputer_maid_bridge:maid_rest_station_standalone",
+      "title": "Recipe (Standalone)",
+      "text": "Used without Create (replaced by Create recipes when Create is installed)."
+    },
+    {
+      "type": "patchouli:multiblock",
+      "flag": "mod:create",
+      "name": "Station & Seat Layout",
+      "multiblock": {
+        "pattern": [
+          [
+            "  ",
+            "1 ",
+            "2 ",
+            "  "
+          ],
+          [
+            "RR",
+            "0 ",
+            "3 ",
+            "BB"
+          ]
+        ],
+        "mapping": {
+          "0": "biocomputer_maid_bridge:maid_rest_station[facing=south,part=bottom_left]",
+          "3": "biocomputer_maid_bridge:maid_rest_station[facing=south,part=bottom_right]",
+          "1": "biocomputer_maid_bridge:maid_rest_station[facing=south,part=top_left]",
+          "2": "biocomputer_maid_bridge:maid_rest_station[facing=south,part=top_right]",
+          "R": "create:red_seat",
+          "B": "create:blue_seat"
+        },
+        "symmetrical": false
+      },
+      "enable_visualize": false,
+      "text": "Place seats within 5 blocks of the station. TLM Chairs work identically."
+    },
+    {
+      "type": "patchouli:image",
+      "title": "In-Game Reference",
+      "images": [
+        "biocomputer_maid_bridge:textures/gui/guide/rest_station_setup.png"
+      ],
+      "border": true,
+      "text": "Live LED status screen with enlisted maids waiting on seats beside it."
+    },
+    {
+      "type": "patchouli:text",
+      "title": "How to Use & Example",
+      "text": "$(sec)How to Use:$()$(br)1. Place the 2x2 $(hl)Maid Rest Station$() on flat ground.$(br)2. Put Create Seats or $(item)TLM Chairs$() within 5 blocks (max 8).$(br)3. Right-click the station to rename it and click Save.$(br2)$(sec)Example:$() Place one station with 4 seats outside your storage hall and name it Main Base."
+    },
+    {
+      "type": "patchouli:text",
+      "title": "Tips & Pitfalls",
+      "text": "$(warn)Force-Load Chunks:$() Always keep the chunks holding the $(hl)Rest Station & all maid seats$() force-loaded so remote/cross-dim dispatch, combat support, and return never stall!$(br2)$(tip)More Tips:$()$(br)$(li)Carry On lifting is blocked; claimed TLM Chairs don't trap pets.$(br)$(li)Next: $(l:ch01_getting_started/02_enlist_maid)Enlisting Maids$(/l)."
+    }
+  ]
+}

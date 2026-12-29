@@ -1,0 +1,39 @@
+{
+  "neoforge:conditions": [
+    {
+      "type": "neoforge:not",
+      "value": {
+        "type": "neoforge:mod_loaded",
+        "modid": "create"
+      }
+    }
+  ],
+  "type": "minecraft:crafting_shaped",
+  "category": "misc",
+  "pattern": [
+    "EAE",
+    "DWD",
+    "EBE"
+  ],
+  "key": {
+    "E": {
+      "item": "minecraft:ender_eye"
+    },
+    "A": {
+      "item": "minecraft:amethyst_shard"
+    },
+    "D": {
+      "item": "minecraft:diamond"
+    },
+    "W": {
+      "item": "touhou_little_maid:wireless_io"
+    },
+    "B": {
+      "item": "touhou_little_maid:broom"
+    }
+  },
+  "result": {
+    "id": "biocomputer_maid_bridge:warp_dispatch_upgrade",
+    "count": 1
+  }
+}

@@ -1,0 +1,23 @@
+{
+  "name": "本机 AI 安全配置",
+  "icon": "minecraft:amethyst_shard",
+  "category": "biocomputer_maid_bridge:ch08_ai_assistant",
+  "sortnum": 0,
+  "pages": [
+    {
+      "type": "patchouli:text",
+      "title": "本章功能与安全",
+      "text": "$(sec)本章功能：$()接入 DeepSeek、OpenAI 或本地 Ollama 等兼容接口，解锁自然语言派单与 AI 搭积木！$(br2)$(sec)零泄露安全承诺：$()$(br)$(li)密钥仅存你电脑本地的 $(hl)client.toml$() 配置文件；$(br)$(li)界面默认掩码（可手动显示），$(warn)绝不入存档、绝不上传服务器、绝不写日志$()！"
+    },
+    {
+      "type": "patchouli:text",
+      "title": "使用方法",
+      "text": "$(sec)三步连上 AI：$()$(br)1. 打开手机点右上角$(hl)「AI设置」$()。$(br)2. 填入 Base URL（如 DeepSeek 或本地 Ollama 地址）、Model（如 deepseek-chat）与 API Key。$(br)3. 点$(hl)「测试连通性」$()显示绿色成功后保存即可！"
+    },
+    {
+      "type": "patchouli:text",
+      "title": "使用案例与避坑",
+      "text": "$(sec)使用案例：$()配 DeepSeek 官方 API 几元就能畅玩上百次派单与编程；追求零成本离线？本机 Ollama 同样开箱即用！$(br2)$(tip)避坑提示：$()$(br)$(li)测试失败先检查 URL 末尾是否带 /v1、模型名拼写与余额。$(br)$(li)分享整合包时切勿打包你个人 config 下的 client.toml。"
+    }
+  ]
+}

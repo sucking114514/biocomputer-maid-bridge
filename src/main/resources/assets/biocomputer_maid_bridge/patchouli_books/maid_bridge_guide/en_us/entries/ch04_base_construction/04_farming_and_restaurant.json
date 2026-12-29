@@ -1,0 +1,23 @@
+{
+  "name": "Farming & Restaurant",
+  "icon": "minecraft:wheat",
+  "category": "biocomputer_maid_bridge:ch04_base_construction",
+  "sortnum": 3,
+  "pages": [
+    {
+      "type": "patchouli:text",
+      "title": "Purpose & Overview",
+      "text": "$(sec)Purpose:$() Dispatch standby maids to harvest farms, plus basic soft-compat with $(item)Maid Restaurant$()!$(br2)$(sec)Overview:$() Stations temporarily assign native/addon tasks (Farm, Kitchen, Chef, Waiter) and warp maids back to standby automatically once done."
+    },
+    {
+      "type": "patchouli:text",
+      "title": "How to Use & Compat",
+      "text": "$(sec)How to Use:$()$(br)1. $(hl)Farm$(): Select field -> Crafting drawer -> Farm.$(br)2. $(hl)Maid Restaurant$(): Basic soft-compat is included for dispatching Chef / Waiter orders (deeper restaurant automation will be expanded in a future update)."
+    },
+    {
+      "type": "patchouli:text",
+      "title": "Tips & Pitfalls",
+      "text": "$(tip)Tips & Pitfalls:$()$(br)$(li)Keep free space in your Workspace for harvested crops.$(br)$(li)If testing basic Maid Restaurant dispatch, equip the maid with a configured Chef/Waiter License first."
+    }
+  ]
+}

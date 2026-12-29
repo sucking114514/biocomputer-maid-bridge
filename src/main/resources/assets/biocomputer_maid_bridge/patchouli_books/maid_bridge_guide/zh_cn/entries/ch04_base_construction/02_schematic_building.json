@@ -1,0 +1,24 @@
+{
+  "name": "机械动力蓝图建造",
+  "icon": "create:schematic",
+  "category": "biocomputer_maid_bridge:ch04_base_construction",
+  "sortnum": 1,
+  "pages": [
+    {
+      "type": "patchouli:text",
+      "title": "本章功能与介绍",
+      "text": "$(sec)本章功能：$()把机械动力蓝图直接交给女仆专人承建，不用苦等蓝图炮！$(br2)$(sec)功能介绍：$()休息站直读已定位的$(item)机械动力蓝图$()，派出 1 名女仆稳步取料施工（杜绝多人抢料漏判）；搭配第 5 章$(l:ch05_workshop_crafting/02_factory_contract_card)双轨自动合成$(/l)，缺台阶/木板还能自动搓！"
+    },
+    {
+      "type": "patchouli:text",
+      "title": "使用方法与案例",
+      "text": "$(sec)使用方法：$()$(br)1. 先在世界里右键蓝图定好摆放位置与朝向。$(br)2. 打开手机，把蓝图拖进左下$(hl)「蓝图」幽灵槽$()（或背包 Shift+左键）。$(br)3. 第 1 行立刻亮起$(hl)「✦蓝图建造」$()，点一下即开工！$(br2)$(sec)使用案例：$()备齐温室建材后绑上蓝图，女仆按层施工，缺料实时在手机汇报。"
+    },
+    {
+      "type": "patchouli:text",
+      "title": "避坑与小贴士",
+      "text": "$(tip)避坑与小贴士：$()$(br)$(li)未在世界里确定摆放位置的空白蓝图无法开工。$(br)$(li)远程或跨维建房建议给休息站装「隙间跃迁升级」。$(br)$(li)在休息站「工厂」页签开启「手搓优先」或「缺产线回退手搓」，缺半砖楼梯女仆自己搓！"
+    }
+  ],
+  "flag": "mod:create"
+}

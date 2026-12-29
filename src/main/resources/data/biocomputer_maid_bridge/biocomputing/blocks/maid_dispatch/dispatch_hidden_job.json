@@ -76,6 +76,15 @@
       "parameters": {
         "mode": "courier_sort"
       }
+    },
+    {
+      "id": "chunk_mining",
+      "caption": {
+        "translate": "biocomputer_maid_bridge.biocomputing.job.chunk_mining"
+      },
+      "parameters": {
+        "mode": "chunk_mining"
+      }
     }
   ]
 }

@@ -1,0 +1,6 @@
+{
+  "parent": "minecraft:item/generated",
+  "textures": {
+    "layer0": "biocomputer_maid_bridge:item/warp_dispatch_upgrade"
+  }
+}

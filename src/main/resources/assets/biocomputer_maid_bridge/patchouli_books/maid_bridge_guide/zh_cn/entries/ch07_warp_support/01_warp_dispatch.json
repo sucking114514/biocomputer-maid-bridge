@@ -1,0 +1,37 @@
+{
+  "name": "隙间跃迁与跨维",
+  "icon": "biocomputer_maid_bridge:warp_dispatch_upgrade",
+  "category": "biocomputer_maid_bridge:ch07_warp_support",
+  "sortnum": 0,
+  "pages": [
+    {
+      "type": "patchouli:text",
+      "title": "本章功能与介绍",
+      "text": "$(sec)本章功能：$()打破距离与维度枷锁，并加速作业中途满包往返卸货！$(br2)$(sec)三大核心能力：$()$(br)$(li)$(hl)跨维/超距出勤$()：超 80 格、区块未加载或跨维度时紫金跃迁直达！$(br)$(li)$(hl)满包瞬移往返$()：挖矿/整地等中途满包时记点瞬移卸货再传回原位续作！$(br)$(li)注：任务$(hl)完工回座$()本身已默认直传，不依赖此升级。"
+    },
+    {
+      "type": "patchouli:crafting",
+      "flag": "mod:create",
+      "recipe": "biocomputer_maid_bridge:warp_dispatch_upgrade",
+      "title": "配方（机械动力）",
+      "text": "安装 Create 后，Create 系列配方会替换原版配方。"
+    },
+    {
+      "type": "patchouli:crafting",
+      "flag": "!mod:create",
+      "recipe": "biocomputer_maid_bridge:warp_dispatch_upgrade_standalone",
+      "title": "配方（独立版）",
+      "text": "未安装 Create 时生效（安装 Create 后会替换为 Create 系列配方）。"
+    },
+    {
+      "type": "patchouli:text",
+      "title": "使用方法与案例",
+      "text": "$(sec)使用方法：$()打开休息站$(hl)「支援」$()页签，把升级插进左上角槽位，显示「⚡ 跨维跃迁已就绪」即生效！$(br2)$(sec)使用案例：$()把主仓库与 8 人休息站建在主世界安全老家，去下界修交通或探末地城时照样跨维调女仆施工补给，免去到处建分仓！"
+    },
+    {
+      "type": "patchouli:text",
+      "title": "避坑与小贴士",
+      "text": "$(tip)避坑与小贴士：$()$(br)$(li)未装升级时，跨维或超距派单会弹出提示气泡。$(br)$(li)安装升级后还会立刻解锁下一节的重头戏：$(l:ch07_warp_support/02_combat_support)开关式「⚔女仆支援」武装空降$(/l)！"
+    }
+  ]
+}

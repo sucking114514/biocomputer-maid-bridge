@@ -1,0 +1,46 @@
+{
+  "name": "Contacts & Main UI",
+  "icon": "biocomputer_maid_bridge:progravity_phone",
+  "category": "biocomputer_maid_bridge:ch02_progravity_phone",
+  "sortnum": 0,
+  "pages": [
+    {
+      "type": "patchouli:text",
+      "title": "Purpose & Overview",
+      "text": "$(sec)Purpose:$() Craft the $(hl)Progravity OS Phone$() to dispatch stations and Biocomputers remotely.$(br2)$(sec)Dual-Track Contacts:$()$(br)$(li)Bind $(hl)Rest Stations$() directly for all engineering, crafting, logistics, and combat orders;$(br)$(li)Also bind $(item)Biocomputers$() for custom programs and AI coding."
+    },
+    {
+      "type": "patchouli:crafting",
+      "flag": "mod:create",
+      "recipe": "biocomputer_maid_bridge:progravity_phone",
+      "title": "Recipe (Create)",
+      "text": "With Create installed, Create recipes replace vanilla recipes."
+    },
+    {
+      "type": "patchouli:crafting",
+      "flag": "!mod:create",
+      "recipe": "biocomputer_maid_bridge:progravity_phone_standalone",
+      "title": "Recipe (Standalone)",
+      "text": "Used without Create (replaced by Create recipes when Create is installed)."
+    },
+    {
+      "type": "patchouli:image",
+      "title": "Progravity OS Screen",
+      "images": [
+        "biocomputer_maid_bridge:textures/gui/guide/progravity_os_main.png"
+      ],
+      "border": true,
+      "text": "Left: contacts list. Right: logs, drawers, ghost slots, inventory."
+    },
+    {
+      "type": "patchouli:text",
+      "title": "How to Use & Example",
+      "text": "$(sec)How to Use:$()$(br)1. $(hl)Sneak + Right-Click$() a Rest Station (or Biocomputer) to bind it.$(br)2. $(hl)Right-Click$() air to open Progravity OS; rename or delete contacts below.$(br2)$(sec)Example:$() Bind Main Base, Mine, and Farm stations to one phone for instant switching."
+    },
+    {
+      "type": "patchouli:text",
+      "title": "Tips & Pitfalls",
+      "text": "$(tip)Tips & Pitfalls:$()$(br)$(li)Contacts are saved on the phone item itself.$(br)$(li)Contact cards show live idle counts, workspace boxes, and warp icons.$(br)$(li)For distant/cross-dim ops, see $(l:ch07_warp_support/01_warp_dispatch)Warp Dispatch$(/l)."
+    }
+  ]
+}

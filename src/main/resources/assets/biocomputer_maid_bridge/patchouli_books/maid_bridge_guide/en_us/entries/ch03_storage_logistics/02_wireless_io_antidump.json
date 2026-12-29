@@ -1,0 +1,54 @@
+{
+  "name": "Wireless I/O & Anti-Dump",
+  "icon": "touhou_little_maid:wireless_io",
+  "category": "biocomputer_maid_bridge:ch03_storage_logistics",
+  "sortnum": 1,
+  "pages": [
+    {
+      "type": "patchouli:text",
+      "title": "Purpose & Isolation",
+      "text": "$(sec)Purpose:$() Route dedicated chests cleanly and protect maid tools/food from dumping.$(br2)$(sec)Dual Exclusion:$() Put bound TLM $(item)Wireless I/O$() into the $(hl)Wireless I/O$() tab with tags (e.g. armory, bag).$(br2)$(warn)Isolation:$() Tagged chests are excluded from the shared Workspace pool—no loot pollution!"
+    },
+    {
+      "type": "patchouli:multiblock",
+      "name": "Shared vs. Tagged",
+      "multiblock": {
+        "pattern": [
+          [
+            "   ",
+            "1  ",
+            "2  ",
+            "   "
+          ],
+          [
+            "  C",
+            "0 C",
+            "3 B",
+            "  B"
+          ]
+        ],
+        "mapping": {
+          "0": "biocomputer_maid_bridge:maid_rest_station[facing=south,part=bottom_left]",
+          "3": "biocomputer_maid_bridge:maid_rest_station[facing=south,part=bottom_right]",
+          "1": "biocomputer_maid_bridge:maid_rest_station[facing=south,part=top_left]",
+          "2": "biocomputer_maid_bridge:maid_rest_station[facing=south,part=top_right]",
+          "C": "minecraft:chest[facing=south]",
+          "B": "minecraft:barrel[facing=south]"
+        },
+        "symmetrical": false
+      },
+      "enable_visualize": false,
+      "text": "Left chests form the shared pool; right tagged barrels stay strictly isolated."
+    },
+    {
+      "type": "patchouli:text",
+      "title": "How to Use",
+      "text": "$(sec)Two-Way Wireless I/O:$() One I/O handles both deposit & withdraw! Hover $(hl)?$() in the tab for standard tags (Armory, Toolbox, Player Bag).$(br2)$(sec)Anti-Dump & Food Slot:$() Left-click $(hl)38 slots$() for $(warn)Red X$(), right-click for Food Slot. Right 9 slots are JEI Ghost Filters."
+    },
+    {
+      "type": "patchouli:text",
+      "title": "Example & Tips",
+      "text": "$(sec)Example:$() Tag your armory barrel and mark Red X on slots 1–4 (tools + food). Maids keep their tools and deposit only mined ores into shared chests!$(br2)$(tip)Tips:$() Baubles/Curios never auto-dump; full storage flashes a station LED alert."
+    }
+  ]
+}

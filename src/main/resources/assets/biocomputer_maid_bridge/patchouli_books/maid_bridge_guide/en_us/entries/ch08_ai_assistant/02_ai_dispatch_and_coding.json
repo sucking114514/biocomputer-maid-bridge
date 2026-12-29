@@ -1,0 +1,32 @@
+{
+  "name": "AI Dispatch & Coding",
+  "icon": "minecraft:writable_book",
+  "category": "biocomputer_maid_bridge:ch08_ai_assistant",
+  "sortnum": 1,
+  "pages": [
+    {
+      "type": "patchouli:text",
+      "title": "Purpose & Modes",
+      "text": "$(sec)Purpose:$() Command stations or write Biocomputer programs in plain language!$(br2)$(sec)Dual AI Modes:$() Toggle $(hl)AI Mode: ON$() at top:$(br)$(li)On a $(hl)Rest Station$(): translates natural requests into orders;$(br)$(li)On a $(hl)Biocomputer$() (Biotech): generates, validates, and self-repairs Scratch programs!"
+    },
+    {
+      "type": "patchouli:image",
+      "title": "Multi-Line Composer",
+      "images": [
+        "biocomputer_maid_bridge:textures/gui/guide/ai_composer_panel.png"
+      ],
+      "border": true,
+      "text": "Click the bottom bar for a roomy multi-line editor with Ctrl+Enter send."
+    },
+    {
+      "type": "patchouli:text",
+      "title": "How to Use",
+      "text": "$(sec)Steps:$()$(br)1. Toggle $(hl)AI Mode: ON$() (click $(hl)?$() for prompt examples).$(br)2. Open the composer and send via $(hl)Ctrl+Enter$(); multi-step plans run $(hl)serially$() by default!$(br)3. Click Execute or $(hl)Revise Plan$() to refine; left-click your chat bubble to $(hl)Recall & Edit$()!"
+    },
+    {
+      "type": "patchouli:text",
+      "title": "Example & Tips",
+      "text": "$(sec)Example:$() Select a plot and tell your station 'Clear then light it' or 'Irrigate center and plant potatoes'—AI chains steps cleanly! Biocomputer mode adds Write & Run, Save Preset, and Rollback.$(br2)$(tip)Tips:$() Drafts persist; Connection Test also verifies your Model ID."
+    }
+  ]
+}

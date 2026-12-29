@@ -1,0 +1,49 @@
+{
+  "category": "biocomputer_maid_bridge:maid_dispatch",
+  "library": "create_biotech:core",
+  "order": 135,
+  "name": {
+    "translate": "biocomputer_maid_bridge.biocomputing.palette.restaurant_pending_orders"
+  },
+  "label": {
+    "translate": "biocomputer_maid_bridge.biocomputing.block.restaurant_pending_orders"
+  },
+  "shape": "reporter",
+  "operation": "biocomputer_maid_bridge:restaurant_pending_orders",
+  "inputs": [
+    {
+      "id": "restaurant",
+      "type": "text",
+      "default": ""
+    }
+  ],
+  "modes": [
+    {
+      "id": "all",
+      "caption": {
+        "translate": "biocomputer_maid_bridge.biocomputing.restaurant_order.all"
+      },
+      "parameters": {
+        "kind": "all"
+      }
+    },
+    {
+      "id": "cooking",
+      "caption": {
+        "translate": "biocomputer_maid_bridge.biocomputing.restaurant_order.cooking"
+      },
+      "parameters": {
+        "kind": "cooking"
+      }
+    },
+    {
+      "id": "serving",
+      "caption": {
+        "translate": "biocomputer_maid_bridge.biocomputing.restaurant_order.serving"
+      },
+      "parameters": {
+        "kind": "serving"
+      }
+    }
+  ]
+}

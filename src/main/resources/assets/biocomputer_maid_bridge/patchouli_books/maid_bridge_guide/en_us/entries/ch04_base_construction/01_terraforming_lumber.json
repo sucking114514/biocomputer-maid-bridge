@@ -1,0 +1,23 @@
+{
+  "name": "Terraform & Logging",
+  "icon": "minecraft:iron_axe",
+  "category": "biocomputer_maid_bridge:ch04_base_construction",
+  "sortnum": 0,
+  "pages": [
+    {
+      "type": "patchouli:text",
+      "title": "Purpose & Overview",
+      "text": "$(sec)Purpose:$() Hand flattening, filling, and logging to your maid squad!$(br2)$(sec)Engineering Trio:$() In the $(hl)Engineering$() drawer (auto-fetches tools & unloads mid-job):$(br)$(li)$(hl)Terraform Clear$(): Excavates the whole box.$(br)$(li)$(hl)Terraform Fill$(): Fills air/water with your chosen block.$(br)$(li)$(hl)Lumberjack$(): Fells trees cleanly and replants saplings!"
+    },
+    {
+      "type": "patchouli:text",
+      "title": "How to Use",
+      "text": "$(sec)How to Use:$()$(br)1. $(hl)Clear$(): Select a hill -> click Terraform Clear.$(br)2. $(hl)Fill$(): Select a floor/pit -> drag a block into the $(hl)Item Ghost Slot$() -> click Terraform Fill.$(br)3. $(hl)Lumberjack$(): Select trees (or use feet pos) -> click Lumberjack."
+    },
+    {
+      "type": "patchouli:text",
+      "title": "Example & Tips",
+      "text": "$(sec)Example:$() Flatten a hillside with Clear—maids warp straight home when done, leaving clean pits! Then select a floor with Stone Bricks and hit Fill.$(br2)$(tip)Tips:$() Keep tools in your Workspace and mark tool slots with Red X in Anti-Dump."
+    }
+  ]
+}

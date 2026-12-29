@@ -44,6 +44,15 @@
       "parameters": {
         "alert": "unreachable"
       }
+    },
+    {
+      "id": "missing_supply",
+      "caption": {
+        "translate": "biocomputer_maid_bridge.biocomputing.alert.missing_supply"
+      },
+      "parameters": {
+        "alert": "missing_supply"
+      }
     }
   ]
 }

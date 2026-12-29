@@ -1,5 +1,12 @@
 {
+  "neoforge:conditions": [
+    {
+      "type": "neoforge:mod_loaded",
+      "modid": "create"
+    }
+  ],
   "type": "minecraft:crafting_shaped",
+  "category": "misc",
   "pattern": [
     "CDB",
     "SRS",
@@ -22,7 +29,7 @@
       "item": "minecraft:redstone"
     },
     "P": {
-      "item": "minecraft:cherry_planks"
+      "tag": "minecraft:planks"
     }
   },
   "result": {

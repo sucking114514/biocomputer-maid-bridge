@@ -1,0 +1,37 @@
+{
+  "name": "Warp Dispatch Upgrade",
+  "icon": "biocomputer_maid_bridge:warp_dispatch_upgrade",
+  "category": "biocomputer_maid_bridge:ch07_warp_support",
+  "sortnum": 0,
+  "pages": [
+    {
+      "type": "patchouli:text",
+      "title": "Purpose & Abilities",
+      "text": "$(sec)Purpose:$() Dispatch Overworld maids across any distance/dimension and speed up mid-job unloads!$(br2)$(sec)Core Perks:$()$(br)$(li)$(hl)Remote/Cross-Dim$(): Warps past 80 blocks, unloaded chunks, or dimensions.$(br)$(li)$(hl)Instant Mid-Unload$(): Records spot, warps to unload, and warps right back!$(br)$(li)Note: Task-completion return warps home by default even without this upgrade."
+    },
+    {
+      "type": "patchouli:crafting",
+      "flag": "mod:create",
+      "recipe": "biocomputer_maid_bridge:warp_dispatch_upgrade",
+      "title": "Recipe (Create)",
+      "text": "With Create installed, Create recipes replace vanilla recipes."
+    },
+    {
+      "type": "patchouli:crafting",
+      "flag": "!mod:create",
+      "recipe": "biocomputer_maid_bridge:warp_dispatch_upgrade_standalone",
+      "title": "Recipe (Standalone)",
+      "text": "Used without Create (replaced by Create recipes when Create is installed)."
+    },
+    {
+      "type": "patchouli:text",
+      "title": "How to Use & Example",
+      "text": "$(sec)How to Use:$() Open the station's $(hl)Support$() tab and slot the upgrade top-left until 'Warp Ready' lights up!$(br2)$(sec)Example:$() Keep one safe Overworld mega-base and still run full construction and logistics in the Nether or End."
+    },
+    {
+      "type": "patchouli:text",
+      "title": "Tips & Pitfalls",
+      "text": "$(tip)Tips & Pitfalls:$()$(br)$(li)Distant orders without the upgrade show a reminder bubble.$(br)$(li)Installing it also unlocks $(l:ch07_warp_support/02_combat_support)Combat Support Air-Drop$(/l)!"
+    }
+  ]
+}

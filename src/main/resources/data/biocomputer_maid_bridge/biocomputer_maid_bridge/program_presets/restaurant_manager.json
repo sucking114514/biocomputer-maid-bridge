@@ -1,0 +1,186 @@
+{
+  "name": "女仆餐厅智能排班",
+  "description": "联动《女仆餐厅》与森罗厨房：检测到待烹饪/待上菜订单自动派大厨与侍者出勤，支持手机发送「餐厅营业 / 餐厅收摊」",
+  "author": "官方精选",
+  "program": {
+    "format": "create_biotech.scratch",
+    "version": 7,
+    "commands": [
+      {
+        "op": "create_biotech:flow/startup",
+        "shape": "command",
+        "declaration": true,
+        "x": 20,
+        "y": 16,
+        "bodies": [
+          [
+            {
+              "op": "create_biotech:flow/forever",
+              "mode": "ticks",
+              "shape": "command",
+              "inputs": [
+                { "type": "number", "value": "20" }
+              ],
+              "bodies": [
+                [
+                  {
+                    "op": "create_biotech:flow/if",
+                    "shape": "command",
+                    "inputs": [
+                      {
+                        "op": "create_biotech:operators/equals",
+                        "mode": "greater",
+                        "shape": "boolean",
+                        "inputs": [
+                          {
+                            "op": "biocomputer_maid_bridge:maid_dispatch/restaurant_pending_orders",
+                            "mode": "cooking",
+                            "shape": "reporter",
+                            "inputs": [
+                              { "type": "text", "value": "" }
+                            ]
+                          },
+                          { "type": "number", "value": "0" }
+                        ]
+                      }
+                    ],
+                    "bodies": [
+                      [
+                        {
+                          "op": "biocomputer_maid_bridge:maid_dispatch/dispatch_task",
+                          "mode": "restaurant_chef",
+                          "shape": "command",
+                          "inputs": [
+                            { "type": "text", "value": "默认休息站" },
+                            { "type": "text", "value": "~0,~0,~0" }
+                          ]
+                        }
+                      ]
+                    ]
+                  },
+                  {
+                    "op": "create_biotech:flow/if",
+                    "shape": "command",
+                    "inputs": [
+                      {
+                        "op": "create_biotech:operators/equals",
+                        "mode": "greater",
+                        "shape": "boolean",
+                        "inputs": [
+                          {
+                            "op": "biocomputer_maid_bridge:maid_dispatch/restaurant_pending_orders",
+                            "mode": "serving",
+                            "shape": "reporter",
+                            "inputs": [
+                              { "type": "text", "value": "" }
+                            ]
+                          },
+                          { "type": "number", "value": "0" }
+                        ]
+                      }
+                    ],
+                    "bodies": [
+                      [
+                        {
+                          "op": "biocomputer_maid_bridge:maid_dispatch/dispatch_task",
+                          "mode": "restaurant_waiter",
+                          "shape": "command",
+                          "inputs": [
+                            { "type": "text", "value": "默认休息站" },
+                            { "type": "text", "value": "~0,~0,~0" }
+                          ]
+                        }
+                      ]
+                    ]
+                  },
+                  {
+                    "op": "create_biotech:flow/if",
+                    "shape": "command",
+                    "inputs": [
+                      {
+                        "op": "biocomputer_maid_bridge:maid_dispatch/wish_received",
+                        "shape": "boolean",
+                        "inputs": [
+                          { "type": "text", "value": "餐厅营业" }
+                        ]
+                      }
+                    ],
+                    "bodies": [
+                      [
+                        {
+                          "op": "biocomputer_maid_bridge:maid_dispatch/dispatch_task",
+                          "mode": "restaurant_chef",
+                          "shape": "command",
+                          "inputs": [
+                            { "type": "text", "value": "默认休息站" },
+                            {
+                              "op": "biocomputer_maid_bridge:maid_dispatch/wish_pos",
+                              "shape": "reporter"
+                            }
+                          ]
+                        },
+                        {
+                          "op": "biocomputer_maid_bridge:maid_dispatch/dispatch_task",
+                          "mode": "restaurant_waiter",
+                          "shape": "command",
+                          "inputs": [
+                            { "type": "text", "value": "默认休息站" },
+                            {
+                              "op": "biocomputer_maid_bridge:maid_dispatch/wish_pos",
+                              "shape": "reporter"
+                            }
+                          ]
+                        },
+                        {
+                          "op": "biocomputer_maid_bridge:maid_dispatch/reply_phone",
+                          "shape": "command",
+                          "inputs": [
+                            { "type": "text", "value": "收到！已派女仆大厨和侍者前往餐厅开工~" }
+                          ]
+                        }
+                      ]
+                    ]
+                  },
+                  {
+                    "op": "create_biotech:flow/if",
+                    "shape": "command",
+                    "inputs": [
+                      {
+                        "op": "biocomputer_maid_bridge:maid_dispatch/wish_received",
+                        "shape": "boolean",
+                        "inputs": [
+                          { "type": "text", "value": "餐厅收摊" }
+                        ]
+                      }
+                    ],
+                    "bodies": [
+                      [
+                        {
+                          "op": "biocomputer_maid_bridge:maid_dispatch/recall_station",
+                          "shape": "command",
+                          "inputs": [
+                            { "type": "text", "value": "默认休息站" },
+                            { "type": "text", "value": "" }
+                          ]
+                        },
+                        {
+                          "op": "biocomputer_maid_bridge:maid_dispatch/reply_phone",
+                          "shape": "command",
+                          "inputs": [
+                            { "type": "text", "value": "餐厅已收摊，女仆们正在返回休息站~" }
+                          ]
+                        }
+                      ]
+                    ]
+                  }
+                ]
+              ]
+            }
+          ]
+        ]
+      }
+    ],
+    "detachedStacks": [],
+    "detachedValues": []
+  }
+}

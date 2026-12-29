@@ -1,0 +1,24 @@
+{
+  "name": "Schematic Building",
+  "icon": "create:schematic",
+  "category": "biocomputer_maid_bridge:ch04_base_construction",
+  "sortnum": 1,
+  "pages": [
+    {
+      "type": "patchouli:text",
+      "title": "Purpose & Overview",
+      "text": "$(sec)Purpose:$() Assign a dedicated maid to build your Create Schematics automatically!$(br2)$(sec)Overview:$() Reads deployed $(item)Create Schematics$() and dispatches one builder maid to prevent material races. Pair with $(l:ch05_workshop_crafting/02_factory_contract_card)Dual-Track Auto-Craft$(/l) to craft missing parts!"
+    },
+    {
+      "type": "patchouli:text",
+      "title": "How to Use & Example",
+      "text": "$(sec)How to Use:$()$(br)1. Position and confirm your schematic in the world.$(br)2. Drag (or Shift-click) it into the phone's $(hl)Schematic Ghost Slot$().$(br)3. Click $(hl)Build Schematic$() on Row 1!$(br2)$(sec)Example:$() Stock materials and let a maid build a greenhouse layer by layer while reporting shortages."
+    },
+    {
+      "type": "patchouli:text",
+      "title": "Tips & Pitfalls",
+      "text": "$(tip)Tips & Pitfalls:$()$(br)$(li)Always deploy/position the schematic before attaching it.$(br)$(li)Enable Handcraft Fallback in the Factory tab so maids craft missing slabs/stairs automatically."
+    }
+  ],
+  "flag": "mod:create"
+}

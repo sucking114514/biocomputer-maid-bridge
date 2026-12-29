@@ -1,0 +1,7 @@
+{
+  "name": "Ch.9 Biocomputer",
+  "description": "Biocomputer maid blocks and 2 built-in official presets.",
+  "icon": "minecraft:comparator",
+  "sortnum": 8,
+  "flag": "mod:create_biotech"
+}

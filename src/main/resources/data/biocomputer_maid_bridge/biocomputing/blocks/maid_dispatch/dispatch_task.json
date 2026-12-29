@@ -159,6 +159,24 @@
       }
     },
     {
+      "id": "restaurant_chef",
+      "caption": {
+        "translate": "biocomputer_maid_bridge.biocomputing.mode.restaurant_chef"
+      },
+      "parameters": {
+        "mode": "restaurant_chef"
+      }
+    },
+    {
+      "id": "restaurant_waiter",
+      "caption": {
+        "translate": "biocomputer_maid_bridge.biocomputing.mode.restaurant_waiter"
+      },
+      "parameters": {
+        "mode": "restaurant_waiter"
+      }
+    },
+    {
       "id": "hand_crank",
       "caption": {
         "translate": "biocomputer_maid_bridge.biocomputing.mode.hand_crank"
