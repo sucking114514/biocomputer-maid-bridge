@@ -2,7 +2,7 @@
   <img src="src/main/resources/logo.png" alt="Maid Dispatch Hub" width="180" />
 </p>
 
-# 车万女仆：调度中枢 / Maid Dispatch Hub v2.1.1
+# 车万女仆：调度中枢 / Maid Dispatch Hub v2.1.2
 
 > A **Zero-Mixin** Minecraft **1.21.1 NeoForge** addon for **Touhou Little Maid** — build a **2×1×2 Maid Rest Station**, command your squad remotely with the **Progravity OS Wish Terminal**, automate base building, dual-track workshop/factory crafting, 2×2 chunk spiral mining, cross-dimensional armed combat support, and natural-language AI dispatching!
 >
@@ -10,7 +10,7 @@
 
 ![Minecraft](https://img.shields.io/badge/Minecraft-1.21.1-brightgreen)
 ![Loader](https://img.shields.io/badge/Loader-NeoForge%2021.1+-orange)
-![Version](https://img.shields.io/badge/Version-2.1.1-blue)
+![Version](https://img.shields.io/badge/Version-2.1.2-blue)
 [![License](https://img.shields.io/badge/License-MIT-blue)](LICENSE)
 
 ---
@@ -30,7 +30,7 @@
     - `工具箱 / Toolbox`：仅准入非战斗工具（镐/斧/锹/锄/剪刀/打火石/桶类），火把、垫脚石与杂物自动路由至无标签通用隙间或工作区公用箱；
     - `军械库 / Armory`：仅准入护甲、盾牌、近战/远程武器与弹药（斧头归工具箱）；
     - 同标签多容器按槽位顺序满箱顺延，全部满/未配置时自动回退无标签通用隙间与工作区公用箱。
-  - **38 格防误存保护 & 自动卸货**：可视化 38 格防误存矩阵（左键红叉禁卸、右键设食物专槽）+ 9 格 JEI 幽灵过滤槽，非食物回插与掉落拾取严格避让 0 号食物专槽；任意任务完工、紧急召回或遇险撤退均先安全卸货并直传回座。
+  - **38 格防误存保护 & 自动卸货**：可视化 38 格防误存矩阵（左键红叉禁卸、右键设食物专槽）+ 9 格 JEI 幽灵过滤槽，食堂配额计入背包、主副手与隐藏格已有食物，进食剩余自动并回食物专槽，非食物回插与掉落拾取严格避让食物专槽；任意任务完工、紧急召回或遇险撤退均先安全卸货并直传回座。
 
 ### 3. 许愿终端「Progravity OS」、多盒工作区与创造工作箱 / Wish Terminal, Workspaces & Creative Workbox
 - **双轨联系人 & 站名实时同步**：可直接潜行右键绑定**女仆休息站**发单，也可选装 `Create: Biotech` 绑定**能工智人**玩可视化积木与预设库；休息站改名后**自动同步至所有在线/离线已绑定手机**（统一 32 字符上限，手机端锁定站名防止误改），能工智人仍可自由自定义别名；个人框选、派单与反馈音效实行单播隔离，多人联机互不干扰。
@@ -55,14 +55,15 @@
 
 ### 6. 隙间跃迁升级与分模式「⚔ 女仆支援」武装空降 / Warp & Combat Support
 - **隙间跃迁升级**：支持跨维度 / 超 80 格远程出勤，以及作业**中途满包时记录原位坐标 → 瞬间回站卸货 → 精准传回原位续作**。
-- **开关式武装空降**：支持 1~4 人出动、残血自动撤回与 **5 大独立战斗模式**（`近战 / 弓箭 / 弩箭 / 弹幕 / 枪械`，装有 TaCZ 等枪械模组时自动解锁枪械模式，跨维跃迁与重载后自动完成远程武器重初始化并支持大视野远程索敌）；每种模式独立保存 7 格幽灵配装且严格按槽位标签校验，弹药槽支持滚轮调携带数（`Shift ±64`）与库存不足均分提示；撤回时先归还军械装备再自动卸货清战利品。
+- **开关式武装空降**：支持 1~4 人出动、残血自动撤回与 **5 大独立战斗模式**（`近战 / 弓箭 / 弩箭 / 弹幕 / 枪械`，装有 TaCZ 等枪械模组时自动解锁枪械模式，跨维跃迁与重载后自动完成远程武器重初始化并支持大视野远程索敌）；每种模式独立保存 7 格幽灵配装且严格按槽位标签校验，弹药槽支持滚轮调携带数（`Shift ±64`）与库存不足均分提示；撤回时先归还军械装备再自动卸货清战利品，并附带军械遗失审计提示且不阻塞后续配装。
 
 ### 7. Progravity AI 助手 & 内置双语帕秋莉手册 / AI Assistant & Guidebook
 - **本机零泄露 AI 助手**：支持接入 DeepSeek / OpenAI / 本地 Ollama 等兼容接口，API Key 独立保存在操作系统用户级私有目录（Windows：`%LOCALAPPDATA%\biocomputer_maid_bridge\ai_secret.json`；Linux/macOS：`${XDG_CONFIG_HOME:-~/.config}/biocomputer_maid_bridge/ai_secret.json`，并支持只读环境变量 `PROGRAVITY_AI_API_KEY`），启动自动迁移清空旧版 `client.toml` 残留密钥——打包分享整合包 `config/` 绝不泄露密钥，且永不传服务端、不入存档、不写日志。测试连通同步校验 Model 列表，支持多行大窗、顶部 `?` 示例词、多步骤默认串行调度、**「✎ 修改方案」**迭代与左键气泡**「↺ 撤回并编辑」**；在能工智人模式下支持自动生成、离线校验、自修复与一键回滚。
 - **双语图文手册**：安装 `Patchouli` 时首次入世自动发放 **9 章 22 篇 91 页**中英双语图文指导书《车万女仆：调度中枢 手册》。
+- **内置版本更新检测提醒**：复用 NeoForge 原生 `VersionChecker` 异步检测新版本，主菜单 Mods 列表展示更新角标，首次进档于聊天栏单次提醒并附可点击下载链接与更新摘要；断网或异常全静默，整合包作者亦可在客户端配置 `biocomputer_maid_bridge-client.toml` 中将 `enableUpdateNotification` 设为 `false` 关闭进档提醒。
 
 ### 8. 可选模组软兼容 / Optional Soft Integrations
-- **Sophisticated Backpacks**：提供「快递升级」，单张隙间双向跨维度补货/卸货，支持**原版/精妙潜影盒等不可嵌套物品直转基地非潜影盒仓库**，严格保护记忆锁定槽，多背包可在后勤抽屉按「目标隙间」切换。
+- **Sophisticated Backpacks / Storage**：为精妙背包提供「快递升级」，单张隙间双向跨维度补货/卸货，支持**原版/精妙潜影盒等不可嵌套物品直转基地非潜影盒仓库**，严格保护记忆锁定槽，多背包可在后勤抽屉按「目标隙间」切换；同时为精妙存储限类桶（`Limited Barrel`）提供零硬依赖软兼容，支持锁定空槽正常存入与自动槽位记忆。
 - **Create: Biotech**：提供能工智人女仆调度积木分类（含 `missing_supply` 缺料停工告警检测）与 2 套官方精选程序预设（`农林自动化总管`、`女仆餐厅智能排班`）。
 - **TaCZ (Timeless and Classics Zero)**：武装支援自动解锁枪械模式，支持跨维空降自动初始化抽枪与大范围远程索敌。
 - **Maid Restaurant**：提供基础软兼容（大厨/侍者派单与待处理订单查询积木；更深度适配将在后续版本完善）。
@@ -93,7 +94,7 @@
    ./gradlew build
    ```
    （Windows 可执行 `gradlew.bat build`）
-4. 编译产物位于 `build/libs/biocomputer_maid_bridge-2.1.1.jar`。
+4. 编译产物位于 `build/libs/biocomputer_maid_bridge-2.1.2.jar`。
 
 ---
 

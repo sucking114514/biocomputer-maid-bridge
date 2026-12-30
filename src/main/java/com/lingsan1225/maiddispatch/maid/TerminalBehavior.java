@@ -33,18 +33,25 @@ import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.sounds.SoundEvents;
 import net.minecraft.sounds.SoundSource;
+import net.minecraft.util.Mth;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.LivingEntity;
+import net.minecraft.world.entity.ai.attributes.Attributes;
 import net.minecraft.world.entity.ai.behavior.Behavior;
 import net.minecraft.world.entity.ai.behavior.BehaviorControl;
 import net.minecraft.world.entity.ai.behavior.BehaviorUtils;
 import net.minecraft.world.entity.ai.memory.MemoryModuleType;
+import net.minecraft.world.entity.ai.navigation.PathNavigation;
 import net.minecraft.world.entity.item.ItemEntity;
 import net.minecraft.world.entity.schedule.Activity;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.ShearsItem;
+import net.minecraft.world.level.ClipContext;
+import net.minecraft.world.level.pathfinder.NodeEvaluator;
 import net.minecraft.world.level.pathfinder.Path;
+import net.minecraft.world.level.pathfinder.PathType;
 import net.minecraft.world.phys.AABB;
+import net.minecraft.world.phys.HitResult;
 import net.minecraft.world.phys.Vec3;
 import net.neoforged.neoforge.common.IShearable;
 import net.neoforged.neoforge.items.IItemHandler;
@@ -69,6 +76,17 @@ public class TerminalBehavior extends Behavior<EntityMaid> {
     private static final int PATH_TIMEOUT_TICKS = 500; // 25 秒寻路超时
     private static final int RETURN_TELEPORT_STUCK_TICKS = 50; // 返座 2.5 秒未能拉近距坐垫距离时保底传送上座
     private static final double SEAT_SIT_DIST_SQR = 3.0 * 3.0;
+    private static final int COMBAT_LEASH_RADIUS = 24;
+    private static final int MELEE_COMBAT_LEASH_RADIUS = 18;
+    private static final double COMBAT_LEASH_RETURN_MARGIN = 3.0;
+    private static final double GUN_MIN_KEEP_DISTANCE = 8.0;
+    private static final double GUN_IDEAL_KEEP_DISTANCE = 12.0;
+    private static final double GUN_MAX_KEEP_DISTANCE = 24.0;
+    private static final double EMERGENCY_BACKPEDAL_DISTANCE = 4.0;
+    private static final int LOS_BLOCKED_DROP_TARGET_TICKS = 80;
+    private static final boolean DEBUG_COMBAT_MOVE = Boolean.getBoolean("maiddispatch.debug.combat_move");
+
+    private record KeepDistanceBand(double min, double ideal, double max) {}
 
     /**
      * true 表示挂载在 RIDE_WORK（坐垫骑乘态）上的守卫实例：
@@ -79,7 +97,18 @@ public class TerminalBehavior extends Behavior<EntityMaid> {
 
     @Nullable
     private IMaidTask activeDelegateTask;
+    private boolean activeDelegateSuppressRangedMove = false;
+    private int activeDelegateSkippedMoveCount = 0;
     private final List<BehaviorControl<? super EntityMaid>> delegateBehaviors = new ArrayList<>();
+    private boolean combatKitingActive = false;
+    private int combatStrafeDir = 0;
+    private long strafeChangeTick = 0L;
+    private long lastCombatMoveTick = Long.MIN_VALUE;
+    private long lastAllySeparationTick = Long.MIN_VALUE;
+    private long combatNavFallbackUntilTick = 0L;
+    private int combatLosBlockedTicks = 0;
+    @Nullable
+    private String loggedCombatProfileKey;
     @Nullable
     private Vec3 lastProgressPos;
     @Nullable
@@ -204,7 +233,7 @@ public class TerminalBehavior extends Behavior<EntityMaid> {
                         }
                     }
                     if (data.hasLoanedArmoryGear() || data.hasStashedOriginalGear()) {
-                        CombatSupportService.returnGearAndRestore(level, null, maid, data);
+                        CombatSupportService.settleArmoryOnUnbind(level, null, maid, data, CombatSupportService.LOSS_REASON_UNBIND);
                     }
                     MaidRestStationBlockEntity.detachMaidToIdle(
                         maid, Component.translatable("bubble.biocomputer_maid_bridge.station_broken")
@@ -255,6 +284,13 @@ public class TerminalBehavior extends Behavior<EntityMaid> {
             return;
         }
 
+        // 若处于满包中途临时卸货 或 完工后自动顺路卸货，优先走卸货状态机：
+        // 此时女仆可能正位于休息站维度而与任务目标维度不同，绝不能被下方“跨维度出发兜底”弹回任务目标点。
+        if (data.isTempDepositing() || data.isPostTaskDepositing()) {
+            tickTempOrPostDeposit(level, maid, station, data, order, gameTime);
+            return;
+        }
+
         // 跨维度/超远距出发兜底：若当前所在维度 != 任务目标维度（非纯老家仓储与老家工坊指令），自动触发隙间跃迁
         boolean isStationLocalIo = (order.kind() == StationTaskOrder.OrderKind.DEPOSIT
             || order.kind() == StationTaskOrder.OrderKind.WITHDRAW
@@ -266,7 +302,8 @@ public class TerminalBehavior extends Behavior<EntityMaid> {
             || order.kind() == StationTaskOrder.OrderKind.BREW_POTION
             || order.kind() == StationTaskOrder.OrderKind.GRIND_REPAIR
             || order.kind() == StationTaskOrder.OrderKind.COMPOST);
-        if (!isStationLocalIo && order.kind() != StationTaskOrder.OrderKind.COMBAT_SUPPORT) {
+        if (!isStationLocalIo && order.kind() != StationTaskOrder.OrderKind.COMBAT_SUPPORT
+            && !data.isTempDepositing() && !data.isPostTaskDepositing()) {
             ResourceLocation targetDim = order.resolveTargetDimension(data.getStationDimension());
             if (!level.dimension().location().equals(targetDim)) {
                 if (station.hasWarpDispatchUpgrade()) {
@@ -286,6 +323,8 @@ public class TerminalBehavior extends Behavior<EntityMaid> {
         String orderToken = buildOrderToken(order, data.getOrderStartTick());
         if (!orderToken.equals(activeOrderToken)) {
             resetHiddenJobs();
+            resetRangedCombatMovement(maid);
+            loggedCombatProfileKey = null;
             activeOrderToken = orderToken;
             arrivedAtWorkArea = false;
             moveArriveTick = -1L;
@@ -297,12 +336,6 @@ public class TerminalBehavior extends Behavior<EntityMaid> {
             looseDropChaseTicks = 0;
             lastDropCheckInvCount = -1;
             warpReturnWaitTicks = 0;
-        }
-
-        // 若处于满包中途临时卸货 或 完工后自动顺路卸货，优先前往隙间箱（跨维/远距直接无线回传老家）
-        if (data.isTempDepositing() || data.isPostTaskDepositing()) {
-            tickTempOrPostDeposit(level, maid, station, data, order, gameTime);
-            return;
         }
 
         switch (order.kind()) {
@@ -319,7 +352,7 @@ public class TerminalBehavior extends Behavior<EntityMaid> {
             case COMBAT_SUPPORT -> tickCombatSupport(level, maid, station, data, order, gameTime);
             case WORKBENCH_CRAFT -> tickFunctionalJob(level, maid, station, data, order,
                 nav -> functionalStationJobs.tickWorkbenchCraft(level, maid, station, order, nav), true);
-            case FACTORY_PRODUCE -> tickFactoryProduce(level, maid, station, data, order);
+            case FACTORY_PRODUCE -> tickFactoryProduce(level, maid, station, data, order, orderToken);
             case SMART_SMELT -> tickFunctionalJob(level, maid, station, data, order,
                 nav -> functionalStationJobs.tickSmartSmelt(level, maid, station, data, order, orderToken, nav), true);
             case STONECUT -> tickFunctionalJob(level, maid, station, data, order,
@@ -413,9 +446,16 @@ public class TerminalBehavior extends Behavior<EntityMaid> {
         }
     }
 
-    private void tickFactoryProduce(ServerLevel level, EntityMaid maid, MaidRestStationBlockEntity station, MaidTerminalData data, StationTaskOrder order) {
+    private void tickFactoryProduce(
+        ServerLevel level,
+        EntityMaid maid,
+        MaidRestStationBlockEntity station,
+        MaidTerminalData data,
+        StationTaskOrder order,
+        String orderToken
+    ) {
         LumberjackJob.Navigator nav = (pos, dist) -> navigateToPointWithTimeout(level, maid, station, data, pos, dist);
-        FactoryProduceJob.StepResult res = factoryProduceJob.tick(level, maid, station, order, nav);
+        FactoryProduceJob.StepResult res = factoryProduceJob.tick(level, maid, station, data, order, orderToken, nav);
         switch (res) {
             case CONTINUE -> {}
             case DONE -> completeMaidTaskWithOptionalDeposit(level, maid, station, data, order,
@@ -525,7 +565,17 @@ public class TerminalBehavior extends Behavior<EntityMaid> {
         if (station.isSupportLowHpRetreat()
             && (maid.getHealth() / Math.max(1.0F, maid.getMaxHealth()) < 0.35F || maid.getHealth() <= 6.0F)) {
             stopAllDelegates(level, maid, gameTime);
-            CombatSupportService.returnGearAndRestore(stationLevel, station, maid, data);
+            CombatSupportService.SelfHealResult retreatHeal = CombatSupportService.selfHealResidualArmoryLedger(
+                stationLevel, station, maid, data, CombatSupportService.LOSS_REASON_MISSING_ON_MAID
+            );
+            if (retreatHeal.lostReleasedCount() > 0) {
+                station.recordAutoHealedArmoryNotice(
+                    maid.getUUID(),
+                    maid.getDisplayName().getString(),
+                    0,
+                    retreatHeal.lostDetails()
+                );
+            }
             int depositedLoot = WirelessIORouter.depositByStationIO(stationLevel, station, maid, "", order.sourceComputerKey());
             OrderTracker.markWorkerDone(order.batchId(), OrderTracker.STATUS_RECALLED);
             data.clearOrder();
@@ -536,12 +586,15 @@ public class TerminalBehavior extends Behavior<EntityMaid> {
             ));
             if (order.notifyPlayerId() != null && order.sourceComputerKey() != null && !order.sourceComputerKey().isBlank()) {
                 String lootText = depositedLoot > 0 ? ("并卸下战利品 " + depositedLoot + " 件") : "";
+                String lostText = retreatHeal.lostReleasedCount() > 0
+                    ? ("；另有 " + retreatHeal.lostReleasedCount() + " 件借出军械未能找回，已记入遗失审计：" + String.join("、", retreatHeal.lostDetails()))
+                    : "";
                 PhoneWishData.get(level).pushDirectNotification(
                     level,
                     order.notifyPlayerId(),
                     order.sourceComputerKey(),
                     "【" + station.getStationName() + " · 战损保护】",
-                    "支援女仆「" + maid.getDisplayName().getString() + "」生命垂危，已紧急跃迁回休息站回血、归还军械装备" + lootText + "！",
+                    "支援女仆「" + maid.getDisplayName().getString() + "」生命垂危，已紧急跃迁回休息站回血、归还军械装备" + lootText + lostText + "！",
                     true
                 );
             }
@@ -554,7 +607,17 @@ public class TerminalBehavior extends Behavior<EntityMaid> {
             : null;
         if (targetPlayer == null || !targetPlayer.isAlive()) {
             stopAllDelegates(level, maid, gameTime);
-            CombatSupportService.returnGearAndRestore(stationLevel, station, maid, data);
+            CombatSupportService.SelfHealResult offlineHeal = CombatSupportService.selfHealResidualArmoryLedger(
+                stationLevel, station, maid, data, CombatSupportService.LOSS_REASON_MISSING_ON_MAID
+            );
+            if (offlineHeal.lostReleasedCount() > 0) {
+                station.recordAutoHealedArmoryNotice(
+                    maid.getUUID(),
+                    maid.getDisplayName().getString(),
+                    0,
+                    offlineHeal.lostDetails()
+                );
+            }
             WirelessIORouter.depositByStationIO(stationLevel, station, maid, "", order.sourceComputerKey());
             OrderTracker.markWorkerDone(order.batchId(), OrderTracker.STATUS_RECALLED);
             data.clearOrder();
@@ -572,11 +635,13 @@ public class TerminalBehavior extends Behavior<EntityMaid> {
 
         double distSqr = maid.distanceToSqr(targetPlayer);
         if (distSqr > 28.0 * 28.0) {
+            resetRangedCombatMovement(maid);
             StationWarpHelper.warpMaid(maid, playerLevel, targetPlayer.blockPosition());
             return;
         }
 
-        // 3. 解析支援模式对应的底层 TLM 战斗任务，动态适配远程/枪械扫描半径、Y 轴高差、活动限制圈与脱锁距离
+        // 3. 解析支援模式对应的底层 TLM 战斗任务：将索敌半径（scanRadius）与移动活动圈（restrictRadius）彻底分离，
+        // 避免高索敌半径（如枪械 64 格）污染限制圈语义并诱发原生贴脸追击。
         String mode = (order.modeKey() == null || order.modeKey().isBlank()) ? "attack" : order.modeKey();
         Optional<MaidBridgeTaskRegistry.TaskSpec> specOpt = MaidBridgeTaskRegistry.resolve(mode, order.externalTaskId());
         Optional<IMaidTask> maidTaskOpt = specOpt.flatMap(MaidBridgeTaskRegistry::resolveMaidTask);
@@ -591,6 +656,9 @@ public class TerminalBehavior extends Behavior<EntityMaid> {
             || "ranged_attack".equals(mode)
             || "crossbow_attack".equals(mode)
             || "danmaku_attack".equals(mode);
+        if (!isRangedMode && combatKitingActive) {
+            resetRangedCombatMovement(maid);
+        }
 
         double scanRadius;
         double verticalRange;
@@ -601,19 +669,19 @@ public class TerminalBehavior extends Behavior<EntityMaid> {
             double minRange = isGunMode ? 48.0 : 24.0;
             scanRadius = Math.max(minRange, Math.min(96.0, taskRadius));
             verticalRange = 24.0;
-            restrictRadius = Math.max(24, (int) Math.ceil(scanRadius));
+            restrictRadius = COMBAT_LEASH_RADIUS;
             dropTargetDist = Math.max(32.0, scanRadius + 8.0);
         } else {
             scanRadius = 16.0;
             verticalRange = 8.0;
-            restrictRadius = 18;
+            restrictRadius = MELEE_COMBAT_LEASH_RADIUS;
             dropTargetDist = 22.0;
         }
 
-        // 锚定活动范围在玩家周围，首刻或限制圈不足时立即同步，防止刚空降时限制圈仍停留在老家或被 18 格截断
+        // 锚定活动范围在玩家周围，首刻或限制圈半径不匹配时立即同步，防老家 32 格残余或偏移
         BlockPos anchor = targetPlayer.blockPosition();
         if (!maid.hasRestriction()
-            || maid.getRestrictRadius() < restrictRadius
+            || Math.round(maid.getRestrictRadius()) != restrictRadius
             || maid.getRestrictCenter().distSqr(anchor) > 9.0
             || maid.tickCount % 15 == 0) {
             maid.getSchedulePos().setDimension(level.dimension().location());
@@ -627,6 +695,7 @@ public class TerminalBehavior extends Behavior<EntityMaid> {
             maid.getBrain().eraseMemory(MemoryModuleType.ATTACK_TARGET);
             maid.setTarget(null);
             curTarget = null;
+            resetRangedCombatMovement(maid);
         }
         if (curTarget == null && maid.tickCount % 5 == 0) {
             LivingEntity nearestHostile = findNearestCombatSupportTarget(level, maid, anchor, scanRadius, verticalRange, isRangedMode);
@@ -638,13 +707,25 @@ public class TerminalBehavior extends Behavior<EntityMaid> {
         }
 
         // 若没有锁定战斗目标且离玩家较远（> 10 格），自动小跑跟上玩家
-        if (distSqr > 10.0 * 10.0 && curTarget == null && maid.tickCount % 10 == 0) {
-            walkToward(maid, anchor, 0.72F, 4);
+        if (curTarget == null) {
+            if (combatKitingActive) {
+                resetRangedCombatMovement(maid);
+            }
+            if (distSqr > 10.0 * 10.0 && maid.tickCount % 10 == 0) {
+                walkToward(maid, anchor, 0.72F, 4);
+            }
         }
 
-        // 5. 驱动车万女仆原生战斗任务（attack / ranged_attack / crossbow_attack / danmaku_attack / gun_attack）
-        if (delegateTask == null) return;
-        ensureDelegatesLoaded(maid, delegateTask);
+        // 5. 驱动车万女仆原生战斗任务（远程模式过滤 TLM 原生追击/侧移行为，仅保留索敌/停战/开火/持盾）
+        if (delegateTask == null) {
+            if (combatKitingActive) {
+                resetRangedCombatMovement(maid);
+            }
+            return;
+        }
+        ensureDelegatesLoaded(level, maid, delegateTask, isRangedMode, gameTime);
+        KeepDistanceBand keepBand = isRangedMode ? resolveKeepDistanceBand(mode, scanRadius) : null;
+        logCombatSupportProfileOnce(maid, mode, isRangedMode, scanRadius, restrictRadius, keepBand);
 
         for (BehaviorControl<? super EntityMaid> ctrl : delegateBehaviors) {
             if (ctrl.getStatus() == Behavior.Status.STOPPED) {
@@ -655,21 +736,692 @@ public class TerminalBehavior extends Behavior<EntityMaid> {
             }
         }
 
+        // 重新读取经原生 StartAttacking/StopAttackingIfTargetInvalid 更新后的战斗目标
+        LivingEntity activeTarget = maid.getBrain().getMemory(MemoryModuleType.ATTACK_TARGET).orElse(null);
+        if (activeTarget != null && (!activeTarget.isAlive() || !maid.canAttack(activeTarget))) {
+            maid.getBrain().eraseMemory(MemoryModuleType.ATTACK_TARGET);
+            maid.setTarget(null);
+            activeTarget = null;
+        }
+
+        // 5.5 远程/枪械支援保持距离走位控制器（接管移动，确保安全带风筝与防贴脸）
+        if (isRangedMode) {
+            if (activeTarget != null) {
+                if (maid.getTarget() != activeTarget) {
+                    maid.setTarget(activeTarget);
+                }
+                tickRangedKeepDistanceControl(
+                    level, maid, targetPlayer, anchor, activeTarget, mode, keepBand, restrictRadius, gameTime
+                );
+            } else {
+                resetRangedCombatMovement(maid);
+            }
+            return;
+        }
+
         // 6. 近战矮怪兜底（洞穴蜘蛛/蠹虫/小僵尸碰撞箱低矮易触发原生视线盲区，且允许无武器自卫）
-        if ("attack".equals(mode) && curTarget != null && curTarget.isAlive() && maid.canAttack(curTarget)) {
-            double targetDistSqr = maid.distanceToSqr(curTarget);
-            double reach = Math.max(2.6, maid.getBbWidth() + curTarget.getBbWidth() + 1.1);
+        LivingEntity meleeTarget = activeTarget != null ? activeTarget : curTarget;
+        if ("attack".equals(mode) && meleeTarget != null && meleeTarget.isAlive() && maid.canAttack(meleeTarget)) {
+            double targetDistSqr = maid.distanceToSqr(meleeTarget);
+            double reach = Math.max(2.6, maid.getBbWidth() + meleeTarget.getBbWidth() + 1.1);
             if (targetDistSqr <= reach * reach) {
                 if (maid.getBrain().getMemory(MemoryModuleType.ATTACK_COOLING_DOWN).isEmpty()) {
-                    maid.getLookControl().setLookAt(curTarget, 30.0F, 30.0F);
+                    maid.getLookControl().setLookAt(meleeTarget, 30.0F, 30.0F);
                     maid.swing(net.minecraft.world.InteractionHand.MAIN_HAND);
-                    maid.doHurtTarget(curTarget);
+                    maid.doHurtTarget(meleeTarget);
                     maid.getBrain().setMemoryWithExpiry(MemoryModuleType.ATTACK_COOLING_DOWN, true, 18L);
                 }
             } else if (maid.tickCount % 8 == 0) {
-                walkToward(maid, curTarget.blockPosition(), 0.75F, 1);
+                walkToward(maid, meleeTarget.blockPosition(), 0.75F, 1);
             }
         }
+    }
+
+    private static KeepDistanceBand resolveKeepDistanceBand(String mode, double scanRadius) {
+        KeepDistanceBand base = switch (mode) {
+            case "gun_attack" -> new KeepDistanceBand(GUN_MIN_KEEP_DISTANCE, GUN_IDEAL_KEEP_DISTANCE, GUN_MAX_KEEP_DISTANCE);
+            case "danmaku_attack" -> new KeepDistanceBand(6.0, 10.0, 18.0);
+            case "ranged_attack", "crossbow_attack" -> new KeepDistanceBand(7.0, 11.0, 20.0);
+            default -> new KeepDistanceBand(GUN_MIN_KEEP_DISTANCE, GUN_IDEAL_KEEP_DISTANCE, GUN_MAX_KEEP_DISTANCE);
+        };
+        double maxKeep = Math.min(base.max(), Math.max(base.min() + 2.0, scanRadius - 2.0));
+        double idealKeep = Math.max(base.min(), Math.min(base.ideal(), maxKeep - 1.0));
+        return new KeepDistanceBand(base.min(), idealKeep, maxKeep);
+    }
+
+    private void logCombatSupportProfileOnce(
+        EntityMaid maid,
+        String mode,
+        boolean isRangedMode,
+        double scanRadius,
+        int restrictRadius,
+        @Nullable KeepDistanceBand keepBand
+    ) {
+        String key = (activeOrderToken != null ? activeOrderToken : "none") + ":" + mode + ":" + isRangedMode;
+        if (key.equals(loggedCombatProfileKey)) return;
+        loggedCombatProfileKey = key;
+        if (isRangedMode && keepBand != null) {
+            LOGGER.info(
+                "[MaidBridge] CombatSupport ranged controller active: maid={} mode={} scanRadius={} leashRadius={} keepBand=[{}, {}, {}] skippedNativeMove={}",
+                maid.getDisplayName().getString(),
+                mode,
+                String.format(java.util.Locale.ROOT, "%.1f", scanRadius),
+                restrictRadius,
+                String.format(java.util.Locale.ROOT, "%.1f", keepBand.min()),
+                String.format(java.util.Locale.ROOT, "%.1f", keepBand.ideal()),
+                String.format(java.util.Locale.ROOT, "%.1f", keepBand.max()),
+                activeDelegateSkippedMoveCount
+            );
+        } else {
+            LOGGER.info(
+                "[MaidBridge] CombatSupport melee active: maid={} mode={} scanRadius={} leashRadius={}",
+                maid.getDisplayName().getString(),
+                mode,
+                String.format(java.util.Locale.ROOT, "%.1f", scanRadius),
+                restrictRadius
+            );
+        }
+    }
+
+    /**
+     * 枪械/远程支援保持距离走位控制器：
+     * - 过近（< min，重点覆盖贴脸与 <4 格紧急后撤）：清空 WALK_TARGET 与寻路，背离目标全速后撤并持续瞄准射击；
+     * - 过远（> max）：在 24 格玩家活动圈内向目标前压；逼近活动圈边缘时优先向玩家收拢；
+     * - 安全带内（min～max）：按理想距离微调前后并周期切换左右侧移，多女仆自动错开站位；
+     * - 视线被挡：侧移换角或短时寻路绕开掩体，长期不可见则主动脱锁以便切回可见目标；
+     * - 每次调用 MoveControl.strafe 前均校验原版 isWalkable 陷阱，杜绝遇墙/一格台阶时被原版反转为直冲目标。
+     */
+    private void tickRangedKeepDistanceControl(
+        ServerLevel level,
+        EntityMaid maid,
+        ServerPlayer targetPlayer,
+        BlockPos playerAnchor,
+        LivingEntity target,
+        String mode,
+        KeepDistanceBand band,
+        int restrictRadius,
+        long gameTime
+    ) {
+        combatKitingActive = true;
+        lastCombatMoveTick = gameTime;
+        // 交火期间临时屏蔽地面掉落物拾取任务抢占 WALK_TARGET，防止女仆为捡战利品冲向敌怪脚下
+        maid.getBrain().eraseMemory(InitEntities.VISIBLE_PICKUP_ENTITIES.get());
+
+        if (combatStrafeDir == 0) {
+            combatStrafeDir = (maid.getUUID().hashCode() & 1) == 0 ? 1 : -1;
+            strafeChangeTick = gameTime + 20L + maid.getRandom().nextInt(21);
+        }
+
+        // 多名女仆彼此贴得过近时，按侧向矢量错开绕行方向，避免叠线或卡在同一格
+        if (gameTime - lastAllySeparationTick >= 10L) {
+            int sepSide = computeAllySeparationSide(level, maid, target);
+            if (sepSide != 0 && sepSide != combatStrafeDir) {
+                combatStrafeDir = sepSide;
+                lastAllySeparationTick = gameTime;
+                strafeChangeTick = gameTime + 20L + maid.getRandom().nextInt(21);
+            }
+        }
+
+        double distToTarget = maid.distanceTo(target);
+        double distToPlayer = maid.distanceTo(targetPlayer);
+        double targetToPlayer = target.distanceTo(targetPlayer);
+        boolean canSeeTarget = maid.canSee(target);
+        double leashSoftLimit = Math.max(8.0, restrictRadius - COMBAT_LEASH_RETURN_MARGIN);
+
+        // 持续保持目光锁定目标，确保 TLM 原生开火任务（枪械/弓/弩/弹幕）顺畅瞄准与射击
+        maid.getLookControl().setLookAt(target, 30.0F, 30.0F);
+        BehaviorUtils.lookAtEntity(maid, target);
+
+        String moveAction;
+
+        // 1. 过近（< min，重点覆盖贴脸）：最高优先级拉开安全距离
+        if (distToTarget < band.min()) {
+            combatLosBlockedTicks = 0;
+            maid.getBrain().eraseMemory(MemoryModuleType.WALK_TARGET);
+
+            // 若此前因墙角/一格台阶启动了短时脱离寻路且仍在推进中（且未恶化到 <4 格贴脸），允许完成该短段脱离
+            if (distToTarget >= EMERGENCY_BACKPEDAL_DISTANCE
+                && combatNavFallbackUntilTick > gameTime
+                && !maid.getNavigation().isDone()) {
+                moveAction = "retreat_nav_continue";
+            } else {
+                maid.getNavigation().stop();
+                combatNavFallbackUntilTick = 0L;
+                setBodyYawToward(maid, target);
+
+                float desiredForward = -1.0F;
+                float desiredSide = distToTarget < EMERGENCY_BACKPEDAL_DISTANCE
+                    ? 0.0F
+                    : (combatStrafeDir * 0.25F);
+
+                // 若已贴近玩家 24 格活动圈外缘且直线后撤会继续远离玩家，改为朝玩家一侧斜后撤绕开，避免触发 28 格反复跟传
+                if (distToPlayer > leashSoftLimit && isBackpedalMovingAwayFromPlayer(maid, target, targetPlayer)) {
+                    int towardPlayerSide = computeTowardPlayerSide(maid, target, targetPlayer);
+                    if (towardPlayerSide != 0) {
+                        combatStrafeDir = towardPlayerSide;
+                        desiredForward = distToTarget < EMERGENCY_BACKPEDAL_DISTANCE ? -0.70F : -0.45F;
+                        desiredSide = towardPlayerSide * 0.85F;
+                    }
+                }
+
+                if (tryApplyRetreatStrafe(level, maid, desiredForward, desiredSide)) {
+                    moveAction = distToTarget < EMERGENCY_BACKPEDAL_DISTANCE ? "emergency_backpedal" : "backpedal";
+                } else if (tryNavigateToTacticalPos(level, maid, target, playerAnchor, restrictRadius, band, true, gameTime)) {
+                    moveAction = "retreat_nav_fallback";
+                } else {
+                    stopStrafeWithoutForwardFlip(maid);
+                    moveAction = "retreat_blocked_hold";
+                }
+            }
+        } else if (!canSeeTarget) {
+            // 2. 视线被挡：先侧移换角，必要时短时寻路绕掩体；持续过久不可见则主动脱锁以便切回可见目标
+            combatLosBlockedTicks++;
+            if (combatLosBlockedTicks >= LOS_BLOCKED_DROP_TARGET_TICKS) {
+                maid.getBrain().eraseMemory(MemoryModuleType.ATTACK_TARGET);
+                maid.setTarget(null);
+                resetRangedCombatMovement(maid);
+                return;
+            }
+            if (combatLosBlockedTicks % 15 == 0) {
+                combatStrafeDir = -combatStrafeDir;
+            }
+            maid.getBrain().eraseMemory(MemoryModuleType.WALK_TARGET);
+
+            if (combatNavFallbackUntilTick > gameTime && !maid.getNavigation().isDone()) {
+                moveAction = "los_nav_continue";
+            } else if (distToPlayer > leashSoftLimit) {
+                moveAction = applyLeashPullIn(level, maid, target, targetPlayer, playerAnchor, gameTime);
+            } else if (combatLosBlockedTicks >= 20
+                && tryNavigateToTacticalPos(level, maid, target, playerAnchor, restrictRadius, band, false, gameTime)) {
+                moveAction = "los_reposition_nav";
+            } else {
+                maid.getNavigation().stop();
+                combatNavFallbackUntilTick = 0L;
+                setBodyYawToward(maid, target);
+                float fwd = distToTarget > band.ideal() + 2.0 ? 0.35F : 0.0F;
+                float side = combatStrafeDir * 0.70F;
+                if (tryApplyTacticalStrafe(level, maid, fwd, side)) {
+                    moveAction = "los_strafe";
+                } else if (tryNavigateToTacticalPos(level, maid, target, playerAnchor, restrictRadius, band, false, gameTime)) {
+                    moveAction = "los_strafe_blocked_nav";
+                } else {
+                    stopStrafeWithoutForwardFlip(maid);
+                    moveAction = "los_blocked_hold";
+                }
+            }
+        } else if (distToTarget > band.max()) {
+            // 3. 过远（> max）：在 24 格活动圈内前压；超出活动圈软边界时优先向玩家收拢，绝不越界
+            combatLosBlockedTicks = 0;
+            maid.getBrain().eraseMemory(MemoryModuleType.WALK_TARGET);
+
+            if (distToPlayer > leashSoftLimit) {
+                moveAction = applyLeashPullIn(level, maid, target, targetPlayer, playerAnchor, gameTime);
+            } else if (combatNavFallbackUntilTick > gameTime && !maid.getNavigation().isDone()) {
+                moveAction = "advance_nav_continue";
+            } else {
+                maid.getNavigation().stop();
+                combatNavFallbackUntilTick = 0L;
+                setBodyYawToward(maid, target);
+                float side = combatStrafeDir * 0.15F;
+                if (tryApplyTacticalStrafe(level, maid, 1.0F, side)) {
+                    moveAction = "advance_strafe";
+                } else if (tryNavigateToTacticalPos(level, maid, target, playerAnchor, restrictRadius, band, false, gameTime)) {
+                    moveAction = "advance_nav_fallback";
+                } else {
+                    stopStrafeWithoutForwardFlip(maid);
+                    moveAction = "advance_blocked_hold";
+                }
+            }
+        } else {
+            // 4. 安全带内（min～max 且可见）：保持面向目标横向绕行，并围绕理想距离做轻微前后修正
+            combatLosBlockedTicks = 0;
+            maid.getBrain().eraseMemory(MemoryModuleType.WALK_TARGET);
+            maid.getNavigation().stop();
+            combatNavFallbackUntilTick = 0L;
+
+            if (distToPlayer > leashSoftLimit) {
+                moveAction = applyLeashPullIn(level, maid, target, targetPlayer, playerAnchor, gameTime);
+            } else {
+                setBodyYawToward(maid, target);
+                if (gameTime >= strafeChangeTick) {
+                    if (maid.getRandom().nextFloat() < 0.35F) {
+                        combatStrafeDir = -combatStrafeDir;
+                    }
+                    strafeChangeTick = gameTime + 20L + maid.getRandom().nextInt(21);
+                }
+
+                float forwardAdjust = 0.0F;
+                if (distToTarget < band.ideal() - 1.5) {
+                    forwardAdjust = -0.15F;
+                } else if (distToTarget > band.ideal() + 2.5
+                    && (targetToPlayer <= leashSoftLimit || distToPlayer < leashSoftLimit - 3.0)) {
+                    forwardAdjust = 0.15F;
+                }
+                float side = combatStrafeDir * 0.45F;
+
+                if (tryApplyTacticalStrafe(level, maid, forwardAdjust, side)) {
+                    moveAction = "band_strafe";
+                } else {
+                    stopStrafeWithoutForwardFlip(maid);
+                    moveAction = "band_hold";
+                }
+            }
+        }
+
+        if ((DEBUG_COMBAT_MOVE || LOGGER.isDebugEnabled()) && maid.tickCount % 20 == 0) {
+            LOGGER.info(
+                "[MaidBridge] CombatSupport move sample: maid={} mode={} target={} dist={} playerDist={} targetPlayerDist={} canSee={} action={}",
+                maid.getDisplayName().getString(),
+                mode,
+                target.getDisplayName().getString(),
+                String.format(java.util.Locale.ROOT, "%.2f", distToTarget),
+                String.format(java.util.Locale.ROOT, "%.2f", distToPlayer),
+                String.format(java.util.Locale.ROOT, "%.2f", targetToPlayer),
+                canSeeTarget,
+                moveAction
+            );
+        }
+    }
+
+    private String applyLeashPullIn(
+        ServerLevel level,
+        EntityMaid maid,
+        LivingEntity target,
+        ServerPlayer targetPlayer,
+        BlockPos playerAnchor,
+        long gameTime
+    ) {
+        setBodyYawToward(maid, target);
+        double toPlayerX = targetPlayer.getX() - maid.getX();
+        double toPlayerZ = targetPlayer.getZ() - maid.getZ();
+        double len = Math.hypot(toPlayerX, toPlayerZ);
+        if (len > 0.5) {
+            double ux = toPlayerX / len;
+            double uz = toPlayerZ / len;
+            float yawRad = maid.getYRot() * ((float) Math.PI / 180.0F);
+            double fwdX = -Mth.sin(yawRad);
+            double fwdZ = Mth.cos(yawRad);
+            double sideX = Mth.cos(yawRad);
+            double sideZ = Mth.sin(yawRad);
+            float localFwd = (float) Mth.clamp(ux * fwdX + uz * fwdZ, -0.85, 0.85);
+            float localSide = (float) Mth.clamp(ux * sideX + uz * sideZ, -0.85, 0.85);
+            if (isSafeStrafeStep(level, maid, localFwd, localSide)) {
+                maid.getNavigation().stop();
+                combatNavFallbackUntilTick = 0L;
+                maid.getMoveControl().strafe(localFwd, localSide);
+                return "leash_strafe_return";
+            }
+        }
+        if (combatNavFallbackUntilTick <= gameTime || maid.getNavigation().isDone()) {
+            Path path = maid.getNavigation().createPath(playerAnchor, 4);
+            if (path != null) {
+                maid.getNavigation().moveTo(path, 0.68);
+                combatNavFallbackUntilTick = gameTime + 15L;
+                return "leash_nav_return";
+            }
+        }
+        return "leash_hold";
+    }
+
+    private boolean tryApplyRetreatStrafe(ServerLevel level, EntityMaid maid, float forward, float side) {
+        if (isSafeStrafeStep(level, maid, forward, side)) {
+            maid.getMoveControl().strafe(forward, side);
+            return true;
+        }
+        if (Math.abs(side) > 0.05F && isSafeStrafeStep(level, maid, forward, -side)) {
+            combatStrafeDir = -combatStrafeDir;
+            maid.getMoveControl().strafe(forward, -side);
+            return true;
+        }
+        float dir = combatStrafeDir != 0 ? combatStrafeDir : 1.0F;
+        if (isSafeStrafeStep(level, maid, -0.5F, dir * 0.85F)) {
+            maid.getMoveControl().strafe(-0.5F, dir * 0.85F);
+            return true;
+        }
+        if (isSafeStrafeStep(level, maid, -0.5F, -dir * 0.85F)) {
+            combatStrafeDir = -(int) dir;
+            maid.getMoveControl().strafe(-0.5F, -dir * 0.85F);
+            return true;
+        }
+        if (isSafeStrafeStep(level, maid, 0.0F, dir * 0.85F)) {
+            maid.getMoveControl().strafe(0.0F, dir * 0.85F);
+            return true;
+        }
+        if (isSafeStrafeStep(level, maid, 0.0F, -dir * 0.85F)) {
+            combatStrafeDir = -(int) dir;
+            maid.getMoveControl().strafe(0.0F, -dir * 0.85F);
+            return true;
+        }
+        return false;
+    }
+
+    private boolean tryApplyTacticalStrafe(ServerLevel level, EntityMaid maid, float forward, float side) {
+        if (isSafeStrafeStep(level, maid, forward, side)) {
+            maid.getMoveControl().strafe(forward, side);
+            return true;
+        }
+        if (Math.abs(side) > 0.05F && isSafeStrafeStep(level, maid, forward, -side)) {
+            combatStrafeDir = -combatStrafeDir;
+            maid.getMoveControl().strafe(forward, -side);
+            return true;
+        }
+        if (Math.abs(forward) > 0.05F && isSafeStrafeStep(level, maid, 0.0F, side)) {
+            maid.getMoveControl().strafe(0.0F, side);
+            return true;
+        }
+        if (Math.abs(forward) > 0.05F && Math.abs(side) > 0.05F && isSafeStrafeStep(level, maid, 0.0F, -side)) {
+            combatStrafeDir = -combatStrafeDir;
+            maid.getMoveControl().strafe(0.0F, -side);
+            return true;
+        }
+        return false;
+    }
+
+    /**
+     * 校验给定 (forward, side) 在当前朝向下：
+     * 1. 必须通过原版 MoveControl.tick() 同口径的 isWalkable 检查（否则原版会强制改为 strafeForwards=+1 直冲敌怪）；
+     * 2. 实际位移方向前方 0.85 格内必须可通行、无岩浆/危险方块且脚下非深坑悬崖。
+     */
+    private static boolean isSafeStrafeStep(ServerLevel level, EntityMaid maid, float forward, float side) {
+        if (!isVanillaStrafeWalkable(maid, forward, side)) {
+            return false;
+        }
+        float mag = Mth.sqrt(forward * forward + side * side);
+        if (mag < 1.0E-4F) {
+            return true;
+        }
+        float yawRad = maid.getYRot() * ((float) Math.PI / 180.0F);
+        float sin = Mth.sin(yawRad);
+        float cos = Mth.cos(yawRad);
+        // 与 Entity.getInputVector 保持一致：dx = xxa * cos - zza * sin, dz = zza * cos + xxa * sin
+        double worldDx = (side * cos - forward * sin) / mag;
+        double worldDz = (forward * cos + side * sin) / mag;
+        BlockPos stepPos = BlockPos.containing(
+            maid.getX() + worldDx * 0.85,
+            maid.getBlockY(),
+            maid.getZ() + worldDz * 0.85
+        );
+        if (stepPos.equals(maid.blockPosition())) {
+            return true;
+        }
+        if (!level.isLoaded(stepPos)) {
+            return false;
+        }
+        if (!level.getBlockState(stepPos).getCollisionShape(level, stepPos).isEmpty()) {
+            return false;
+        }
+        if (!level.getBlockState(stepPos.above()).getCollisionShape(level, stepPos.above()).isEmpty()) {
+            return false;
+        }
+        boolean hasGround = !level.getBlockState(stepPos.below()).getCollisionShape(level, stepPos.below()).isEmpty()
+            || !level.getBlockState(stepPos.below(2)).getCollisionShape(level, stepPos.below(2)).isEmpty();
+        if (!hasGround) {
+            return false;
+        }
+        if (!level.getFluidState(stepPos).isEmpty() || !level.getFluidState(stepPos.below()).isEmpty()) {
+            return false;
+        }
+        PathNavigation nav = maid.getNavigation();
+        NodeEvaluator evaluator = nav != null ? nav.getNodeEvaluator() : null;
+        if (evaluator != null) {
+            PathType pt = evaluator.getPathType(maid, stepPos);
+            if (pt == PathType.BLOCKED || pt == PathType.FENCE || pt == PathType.LAVA
+                || pt == PathType.DANGER_FIRE || pt == PathType.DAMAGE_FIRE
+                || pt == PathType.DANGER_OTHER || pt == PathType.DAMAGE_OTHER
+                || pt == PathType.DANGER_POWDER_SNOW) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    private static boolean isVanillaStrafeWalkable(EntityMaid maid, float forward, float side) {
+        PathNavigation nav = maid.getNavigation();
+        if (nav == null) return true;
+        NodeEvaluator evaluator = nav.getNodeEvaluator();
+        if (evaluator == null) return true;
+        float moveSpeed = (float) maid.getAttributeValue(Attributes.MOVEMENT_SPEED);
+        float f1 = 0.25F * moveSpeed;
+        float f2 = forward;
+        float f3 = side;
+        float f4 = Mth.sqrt(f2 * f2 + f3 * f3);
+        if (f4 < 1.0F) {
+            f4 = 1.0F;
+        }
+        f4 = f1 / f4;
+        f2 *= f4;
+        f3 *= f4;
+        float yawRad = maid.getYRot() * ((float) Math.PI / 180.0F);
+        float f5 = Mth.sin(yawRad);
+        float f6 = Mth.cos(yawRad);
+        float f7 = f2 * f6 - f3 * f5;
+        float f8 = f3 * f6 + f2 * f5;
+        BlockPos checkPos = BlockPos.containing(maid.getX() + f7, maid.getBlockY(), maid.getZ() + f8);
+        return evaluator.getPathType(maid, checkPos) == PathType.WALKABLE;
+    }
+
+    private boolean tryNavigateToTacticalPos(
+        ServerLevel level,
+        EntityMaid maid,
+        LivingEntity target,
+        BlockPos playerAnchor,
+        int restrictRadius,
+        KeepDistanceBand band,
+        boolean retreating,
+        long gameTime
+    ) {
+        double awayX = maid.getX() - target.getX();
+        double awayZ = maid.getZ() - target.getZ();
+        double awayLen = Math.hypot(awayX, awayZ);
+        if (awayLen < 1.0E-3) {
+            awayX = playerAnchor.getX() + 0.5 - maid.getX();
+            awayZ = playerAnchor.getZ() + 0.5 - maid.getZ();
+            awayLen = Math.hypot(awayX, awayZ);
+            if (awayLen < 1.0E-3) {
+                awayX = 1.0;
+                awayZ = 0.0;
+                awayLen = 1.0;
+            }
+        }
+        awayX /= awayLen;
+        awayZ /= awayLen;
+
+        double dirSign = combatStrafeDir >= 0 ? 1.0 : -1.0;
+        double curTargetDist = maid.distanceTo(target);
+        double maxPlayerDistSqr = Math.pow(Math.max(6.0, restrictRadius - 2.0), 2);
+        Vec3 targetEye = target.getEyePosition();
+
+        double[] angleDegs;
+        double[] radii;
+        if (retreating) {
+            angleDegs = new double[]{0.0, 35.0 * dirSign, -35.0 * dirSign, 70.0 * dirSign, -70.0 * dirSign, 105.0 * dirSign, -105.0 * dirSign};
+            radii = new double[]{6.0, 9.0};
+        } else if (curTargetDist > band.max()) {
+            // 前压（相对 away 取反即朝向目标方向）
+            angleDegs = new double[]{180.0, 150.0 * dirSign, -150.0 * dirSign, 120.0 * dirSign, -120.0 * dirSign};
+            radii = new double[]{6.0, 9.0};
+        } else {
+            // 视线被挡时横向换角
+            angleDegs = new double[]{60.0 * dirSign, 95.0 * dirSign, -60.0 * dirSign, -95.0 * dirSign, 125.0 * dirSign, -125.0 * dirSign};
+            radii = new double[]{4.5, 7.5};
+        }
+
+        List<Pair<Double, BlockPos>> scoredCandidates = new ArrayList<>();
+        for (double radius : radii) {
+            for (double deg : angleDegs) {
+                double rad = Math.toRadians(deg);
+                double cos = Math.cos(rad);
+                double sin = Math.sin(rad);
+                double dirX = awayX * cos - awayZ * sin;
+                double dirZ = awayX * sin + awayZ * cos;
+                int cx = Mth.floor(maid.getX() + dirX * radius);
+                int cz = Mth.floor(maid.getZ() + dirZ * radius);
+                BlockPos standPos = findNearbyStandableCombatPos(level, maid, cx, maid.getBlockY(), cz);
+                if (standPos == null) continue;
+
+                double px = standPos.getX() + 0.5;
+                double py = standPos.getY();
+                double pz = standPos.getZ() + 0.5;
+                double playerDistSqr = playerAnchor.distToCenterSqr(px, py, pz);
+                if (playerDistSqr > maxPlayerDistSqr) continue;
+
+                double newTargetDist = Math.sqrt(target.distanceToSqr(px, py, pz));
+                if (retreating) {
+                    if (newTargetDist <= curTargetDist + 1.0) continue;
+                } else if (newTargetDist < band.min()) {
+                    continue;
+                }
+
+                double score = -Math.abs(newTargetDist - band.ideal());
+                if (retreating) {
+                    score += Math.min(newTargetDist - curTargetDist, band.ideal()) * 2.0;
+                }
+                Vec3 candEye = new Vec3(px, py + maid.getEyeHeight(), pz);
+                HitResult hit = level.clip(new ClipContext(
+                    candEye, targetEye, ClipContext.Block.COLLIDER, ClipContext.Fluid.NONE, maid
+                ));
+                if (hit.getType() == HitResult.Type.MISS) {
+                    score += 6.0;
+                }
+                score -= Math.sqrt(playerDistSqr) * 0.12;
+                scoredCandidates.add(Pair.of(score, standPos));
+            }
+        }
+
+        if (!scoredCandidates.isEmpty()) {
+            scoredCandidates.sort((a, b) -> Double.compare(b.getFirst(), a.getFirst()));
+            int maxChecks = Math.min(3, scoredCandidates.size());
+            for (int i = 0; i < maxChecks; i++) {
+                Path path = maid.getNavigation().createPath(scoredCandidates.get(i).getSecond(), 1);
+                if (path != null && path.canReach()) {
+                    maid.getNavigation().moveTo(path, 0.68);
+                    combatNavFallbackUntilTick = gameTime + 15L;
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    @Nullable
+    private static BlockPos findNearbyStandableCombatPos(ServerLevel level, EntityMaid maid, int x, int baseY, int z) {
+        PathNavigation nav = maid.getNavigation();
+        NodeEvaluator evaluator = nav != null ? nav.getNodeEvaluator() : null;
+        int[] dyOrder = {0, 1, -1, 2, -2};
+        for (int dy : dyOrder) {
+            BlockPos cand = new BlockPos(x, baseY + dy, z);
+            if (!level.isLoaded(cand)) continue;
+            if (!level.getBlockState(cand).getCollisionShape(level, cand).isEmpty()) continue;
+            if (!level.getBlockState(cand.above()).getCollisionShape(level, cand.above()).isEmpty()) continue;
+            if (level.getBlockState(cand.below()).getCollisionShape(level, cand.below()).isEmpty()) continue;
+            if (!level.getFluidState(cand).isEmpty() || !level.getFluidState(cand.below()).isEmpty()) continue;
+            if (evaluator != null) {
+                PathType pt = evaluator.getPathType(maid, cand);
+                if (pt != PathType.WALKABLE && pt != PathType.OPEN) continue;
+            }
+            return cand;
+        }
+        return null;
+    }
+
+    private static void setBodyYawToward(EntityMaid maid, LivingEntity target) {
+        double dx = target.getX() - maid.getX();
+        double dz = target.getZ() - maid.getZ();
+        if (dx * dx + dz * dz > 1.0E-4) {
+            float targetYaw = (float) (Mth.atan2(dz, dx) * (180.0 / Math.PI)) - 90.0F;
+            maid.setYRot(targetYaw);
+            maid.setYHeadRot(targetYaw);
+            maid.yBodyRot = targetYaw;
+        }
+    }
+
+    private static boolean isBackpedalMovingAwayFromPlayer(EntityMaid maid, LivingEntity target, ServerPlayer player) {
+        double backX = maid.getX() - target.getX();
+        double backZ = maid.getZ() - target.getZ();
+        double toPlayerX = player.getX() - maid.getX();
+        double toPlayerZ = player.getZ() - maid.getZ();
+        double backLen = Math.hypot(backX, backZ);
+        double playerLen = Math.hypot(toPlayerX, toPlayerZ);
+        if (backLen < 1.0E-3 || playerLen < 1.0E-3) return false;
+        double dot = (backX * toPlayerX + backZ * toPlayerZ) / (backLen * playerLen);
+        return dot < -0.2;
+    }
+
+    private static int computeTowardPlayerSide(EntityMaid maid, LivingEntity target, ServerPlayer player) {
+        double toTargetX = target.getX() - maid.getX();
+        double toTargetZ = target.getZ() - maid.getZ();
+        double len = Math.hypot(toTargetX, toTargetZ);
+        if (len < 1.0E-3) return 0;
+        // 对应朝向 target 时的本地 +xxa 侧向量（与 Entity.getInputVector 一致：side = (cos, sin) = (toTargetZ/len, -toTargetX/len)）
+        double sideX = toTargetZ / len;
+        double sideZ = -toTargetX / len;
+        double toPlayerX = player.getX() - maid.getX();
+        double toPlayerZ = player.getZ() - maid.getZ();
+        double dot = toPlayerX * sideX + toPlayerZ * sideZ;
+        if (Math.abs(dot) < 0.25) return 0;
+        return dot > 0.0 ? 1 : -1;
+    }
+
+    private static int computeAllySeparationSide(ServerLevel level, EntityMaid maid, LivingEntity target) {
+        double toTargetX = target.getX() - maid.getX();
+        double toTargetZ = target.getZ() - maid.getZ();
+        double len = Math.hypot(toTargetX, toTargetZ);
+        if (len < 1.0E-3) return 0;
+        double sideX = toTargetZ / len;
+        double sideZ = -toTargetX / len;
+
+        AABB box = maid.getBoundingBox().inflate(2.4, 2.0, 2.4);
+        List<EntityMaid> nearby = level.getEntitiesOfClass(EntityMaid.class, box,
+            other -> other != maid && other.isAlive() && MaidBridgeExtension.TERMINAL_TASK_UID.equals(other.getTask().getUid()));
+        if (nearby.isEmpty()) return 0;
+
+        EntityMaid closest = null;
+        double closestDistSqr = Double.MAX_VALUE;
+        for (EntityMaid other : nearby) {
+            double d = other.distanceToSqr(maid);
+            if (d < closestDistSqr) {
+                closestDistSqr = d;
+                closest = other;
+            }
+        }
+        if (closest == null) return 0;
+
+        double dx = closest.getX() - maid.getX();
+        double dz = closest.getZ() - maid.getZ();
+        double dot = dx * sideX + dz * sideZ;
+        if (Math.abs(dot) <= 0.15) {
+            return maid.getUUID().compareTo(closest.getUUID()) < 0 ? 1 : -1;
+        }
+        return dot > 0.0 ? -1 : 1;
+    }
+
+    private void resetRangedCombatMovement(EntityMaid maid) {
+        if (combatKitingActive) {
+            stopStrafeWithoutForwardFlip(maid);
+        }
+        combatKitingActive = false;
+        combatStrafeDir = 0;
+        strafeChangeTick = 0L;
+        lastCombatMoveTick = Long.MIN_VALUE;
+        lastAllySeparationTick = Long.MIN_VALUE;
+        combatNavFallbackUntilTick = 0L;
+        combatLosBlockedTicks = 0;
+    }
+
+    private static void stopStrafeWithoutForwardFlip(EntityMaid maid) {
+        if (isVanillaStrafeWalkable(maid, 0.0F, 0.0F)) {
+            maid.getMoveControl().strafe(0.0F, 0.0F);
+        }
+        maid.setXxa(0.0F);
+        maid.setZza(0.0F);
+    }
+
+    /**
+     * 供外部事件（如解绑、坐垫拆除、切离终端任务）立即清理武装支援残留的侧移输入。
+     */
+    public static void stopResidualCombatStrafe(EntityMaid maid) {
+        if (maid == null) return;
+        stopStrafeWithoutForwardFlip(maid);
     }
 
     @Nullable
@@ -710,30 +1462,28 @@ public class TerminalBehavior extends Behavior<EntityMaid> {
         BlockPos seatPos = data.getSeatPos();
         if (seatPos == null) return;
 
-        // 归还意外残留的军械借出装备（P1 #3：增加指数退避冷却与重试上限，防止单件归还失败导致每 tick 刷日志与同步）
+        // 归还意外残留的军械借出装备（首刻一次性自愈：找回即归还，确认遗失即转入 LostArmoryGear 审计并清账，绝不清空 StashedOriginalGear）
         if (data.hasLoanedArmoryGear() || data.hasStashedOriginalGear()) {
             long now = level.getGameTime();
-            if (now >= nextArmoryReturnRetryTick) {
+            if (station != null
+                && now >= nextArmoryReturnRetryTick
+                && !CombatSupportService.wasReturnAttemptedRecently(maid.getUUID(), now, 20L)) {
                 ServerLevel stationLevel = WirelessIORouter.resolveStationLevel(level, station);
-                CombatSupportService.returnGearAndRestore(stationLevel, station, maid, data);
+                CombatSupportService.SelfHealResult heal = CombatSupportService.selfHealResidualArmoryLedger(
+                    stationLevel, station, maid, data, CombatSupportService.LOSS_REASON_MISSING_ON_MAID
+                );
+                if (heal.returnedItems() > 0 || heal.lostReleasedCount() > 0) {
+                    station.recordAutoHealedArmoryNotice(
+                        maid.getUUID(),
+                        maid.getDisplayName().getString(),
+                        heal.returnedItems(),
+                        heal.lostDetails()
+                    );
+                }
                 if (data.hasLoanedArmoryGear() || data.hasStashedOriginalGear()) {
                     armoryReturnFailStreak++;
-                    if (armoryReturnFailStreak >= 8) {
-                        // 超过 8 轮退避（累计数分钟）仍无法寻回的借出记录，释放账本防止永久锁死武装支援
-                        com.lingsan1225.maiddispatch.BiocomputerMaidBridge.LOGGER.warn(
-                            "[MaidDispatchHub] Clearing unrecoverable loaned armory ledger on maid {} after {} failed return retries.",
-                            maid.getDisplayName().getString(), armoryReturnFailStreak
-                        );
-                        data.setLoanedArmoryGear(new net.minecraft.nbt.ListTag());
-                        data.setStashedOriginalGear(new net.minecraft.nbt.ListTag());
-                        data.setInCombatSupport(false);
-                        maid.setAndSyncData(MaidBridgeExtension.TERMINAL_DATA_KEY, data);
-                        armoryReturnFailStreak = 0;
-                        nextArmoryReturnRetryTick = 0L;
-                    } else {
-                        long backoff = Math.min(1200L, 40L * (1L << Math.min(5, armoryReturnFailStreak - 1)));
-                        nextArmoryReturnRetryTick = now + backoff;
-                    }
+                    long backoff = Math.min(1200L, 40L * (1L << Math.min(5, armoryReturnFailStreak - 1)));
+                    nextArmoryReturnRetryTick = now + backoff;
                 } else {
                     armoryReturnFailStreak = 0;
                     nextArmoryReturnRetryTick = 0L;
@@ -990,11 +1740,28 @@ public class TerminalBehavior extends Behavior<EntityMaid> {
             maid.setAndSyncData(MaidBridgeExtension.TERMINAL_DATA_KEY, data);
 
             if (targetPoint != null) {
+                LOGGER.info(
+                    "[MaidBridge] Temp deposit warp to station: maid={} order={} from={} ({}) -> to={} ({})",
+                    maid.getDisplayName().getString(),
+                    order.kind().name(),
+                    level.dimension().location(),
+                    returnPos.toShortString(),
+                    stationLevel.dimension().location(),
+                    targetPoint.toShortString()
+                );
                 activeMaid = StationWarpHelper.warpMaid(maid, stationLevel, targetPoint);
             }
         } else {
             data.clearTempDepositReturn();
             maid.setAndSyncData(MaidBridgeExtension.TERMINAL_DATA_KEY, data);
+            LOGGER.info(
+                "[MaidBridge] Temp deposit walk to station: maid={} order={} dim={} pos=({}) target=({})",
+                maid.getDisplayName().getString(),
+                order.kind().name(),
+                level.dimension().location(),
+                maid.blockPosition().toShortString(),
+                targetPoint != null ? targetPoint.toShortString() : "null"
+            );
         }
         activeMaid.getChatBubbleManager().addChatBubble(TextChatBubbleData.type2(
             Component.translatable("bubble.biocomputer_maid_bridge.temp_depositing")
@@ -1025,8 +1792,25 @@ public class TerminalBehavior extends Behavior<EntityMaid> {
             if (retDim != null && retPos != null) {
                 ServerLevel retLevel = StationWarpHelper.resolveLevel(level.getServer(), retDim);
                 if (retLevel != null) {
+                    LOGGER.info(
+                        "[MaidBridge] Temp deposit returning to work pos: maid={} order={} from={} ({}) -> to={} ({})",
+                        maid.getDisplayName().getString(),
+                        order.kind().name(),
+                        level.dimension().location(),
+                        maid.blockPosition().toShortString(),
+                        retDim,
+                        retPos.toShortString()
+                    );
                     retLevel.getChunk(retPos);
                     StationWarpHelper.warpMaid(maid, retLevel, retPos);
+                } else {
+                    LOGGER.warn(
+                        "[MaidBridge] Temp deposit return level unresolved: maid={} order={} targetDim={} targetPos=({})",
+                        maid.getDisplayName().getString(),
+                        order.kind().name(),
+                        retDim,
+                        retPos.toShortString()
+                    );
                 }
             }
             return;
@@ -1039,6 +1823,13 @@ public class TerminalBehavior extends Behavior<EntityMaid> {
             if (isPostTask) {
                 finishOrder(level, maid, data, Component.translatable("bubble.biocomputer_maid_bridge.order_done"));
             } else {
+                LOGGER.warn(
+                    "[MaidBridge] Temp deposit failed (no IO target): maid={} order={} dim={} pos=({}) moved=0",
+                    maid.getDisplayName().getString(),
+                    order.kind().name(),
+                    level.dimension().location(),
+                    maid.blockPosition().toShortString()
+                );
                 triggerFullBackpackAlert(level, maid, station, data);
             }
             return;
@@ -1069,6 +1860,15 @@ public class TerminalBehavior extends Behavior<EntityMaid> {
         if (!isPostTask && data.hasTempDepositReturn()
             && (!level.dimension().equals(stationLevel.dimension())
                 || maid.distanceToSqr(targetPoint.getX() + 0.5, targetPoint.getY() + 0.5, targetPoint.getZ() + 0.5) > 12.0 * 12.0)) {
+            LOGGER.info(
+                "[MaidBridge] Temp deposit fallback warp to station: maid={} order={} from={} ({}) -> to={} ({})",
+                maid.getDisplayName().getString(),
+                order.kind().name(),
+                level.dimension().location(),
+                maid.blockPosition().toShortString(),
+                stationLevel.dimension().location(),
+                targetPoint.toShortString()
+            );
             StationWarpHelper.warpMaid(maid, stationLevel, targetPoint);
             return;
         }
@@ -1085,6 +1885,14 @@ public class TerminalBehavior extends Behavior<EntityMaid> {
                 ChunkMiningJob.replenishMiningSupplies(stationLevel, station, maid, order.ioTag());
             }
             if (isPostTask) {
+                LOGGER.info(
+                    "[MaidBridge] Post-task deposit completed: maid={} order={} dim={} pos=({}) moved={}",
+                    maid.getDisplayName().getString(),
+                    order.kind().name(),
+                    level.dimension().location(),
+                    maid.blockPosition().toShortString(),
+                    moved
+                );
                 Component msg = moved > 0
                     ? Component.translatable("bubble.biocomputer_maid_bridge.deposited", moved)
                     : Component.translatable("bubble.biocomputer_maid_bridge.order_done");
@@ -1093,9 +1901,26 @@ public class TerminalBehavior extends Behavior<EntityMaid> {
             }
             // 中途满包插单卸货：若一件都没卸出且依然满包，留在休息站原地触发满包告警，绝不传回作业区死循环
             if (moved <= 0 && WirelessIORouter.isMaidBackpackFull(maid)) {
+                LOGGER.warn(
+                    "[MaidBridge] Temp deposit failed (backpack still full): maid={} order={} dim={} pos=({}) moved={}",
+                    maid.getDisplayName().getString(),
+                    order.kind().name(),
+                    level.dimension().location(),
+                    maid.blockPosition().toShortString(),
+                    moved
+                );
                 triggerFullBackpackAlert(level, maid, station, data);
                 return;
             }
+            LOGGER.info(
+                "[MaidBridge] Temp deposit completed: maid={} order={} dim={} pos=({}) moved={} waitingReturn={}",
+                maid.getDisplayName().getString(),
+                order.kind().name(),
+                level.dimension().location(),
+                maid.blockPosition().toShortString(),
+                moved,
+                data.hasTempDepositReturn()
+            );
             if (data.hasTempDepositReturn()) {
                 // 瞬移卸货模式：在休息站展示 0.5 秒卸货完成气泡后，自动精准瞬移回刚才记录的原地坐标！
                 data.setTempDepositWaitingReturn(true);
@@ -1161,13 +1986,13 @@ public class TerminalBehavior extends Behavior<EntityMaid> {
             // 同时把 SchedulePos.workPos 和 restrictTo 锚定到作业区中心，防止 SchedulePos.tick 每 40 tick 把限制改回坐垫
             maid.getSchedulePos().setWorkPos(order.targetPos());
             maid.restrictTo(order.targetPos(), workRadius);
-            ensureDelegatesLoaded(maid, targetTask);
+            ensureDelegatesLoaded(level, maid, targetTask, false, gameTime);
         } else {
             if (maid.tickCount % 20 == 0) {
                 maid.getSchedulePos().setWorkPos(order.targetPos());
                 maid.restrictTo(order.targetPos(), workRadius);
             }
-            ensureDelegatesLoaded(maid, targetTask);
+            ensureDelegatesLoaded(level, maid, targetTask, false, gameTime);
         }
 
         // 2. 满包检测（每 15 tick 一次）
@@ -1351,18 +2176,55 @@ public class TerminalBehavior extends Behavior<EntityMaid> {
         return drops.isEmpty() ? null : drops.getFirst();
     }
 
-    private void ensureDelegatesLoaded(EntityMaid maid, IMaidTask targetTask) {
-        if (activeDelegateTask == targetTask && !delegateBehaviors.isEmpty()) return;
-        delegateBehaviors.clear();
+    private void ensureDelegatesLoaded(
+        ServerLevel level,
+        EntityMaid maid,
+        IMaidTask targetTask,
+        boolean suppressRangedMove,
+        long gameTime
+    ) {
+        if (activeDelegateTask == targetTask
+            && activeDelegateSuppressRangedMove == suppressRangedMove
+            && !delegateBehaviors.isEmpty()) {
+            return;
+        }
+        stopAllDelegates(level, maid, gameTime);
         activeDelegateTask = targetTask;
+        activeDelegateSuppressRangedMove = suppressRangedMove;
+        activeDelegateSkippedMoveCount = 0;
         List<Pair<Integer, BehaviorControl<? super EntityMaid>>> pairs = targetTask.createBrainTasks(maid);
         if (pairs != null) {
             for (Pair<Integer, BehaviorControl<? super EntityMaid>> p : pairs) {
-                if (p.getSecond() != null) {
-                    delegateBehaviors.add(p.getSecond());
+                BehaviorControl<? super EntityMaid> ctrl = p.getSecond();
+                if (ctrl == null) continue;
+                if (suppressRangedMove && isNativeRangedMovementBehavior(ctrl)) {
+                    activeDelegateSkippedMoveCount++;
+                    continue;
                 }
+                delegateBehaviors.add(ctrl);
             }
         }
+    }
+
+    /**
+     * 软识别 TLM 远程战斗中会抢占 WALK_TARGET 或 MoveControl.strafe 的原生走位行为：
+     * - 同时检查类名与 debugString()，因为 MaidRangedWalkToTarget.create(...) 返回 BehaviorBuilder 匿名 OneShot；
+     * - 未命中则照旧保留，避免编译期硬依赖 TLM 内部实现类并兼容未知第三方远程任务。
+     */
+    private static boolean isNativeRangedMovementBehavior(BehaviorControl<? super EntityMaid> ctrl) {
+        if (matchesNativeRangedMovementName(ctrl.getClass().getName())) {
+            return true;
+        }
+        return matchesNativeRangedMovementName(ctrl.debugString());
+    }
+
+    private static boolean matchesNativeRangedMovementName(@Nullable String name) {
+        if (name == null || name.isEmpty()) return false;
+        return name.contains("MaidRangedWalkToTarget")
+            || name.contains("GunAttackStrafingTask")
+            || name.contains("MaidAttackStrafingTask")
+            || name.contains("MaidAttackStrafingAnyItemTask")
+            || name.contains("SetWalkTargetFromAttackTargetIfTargetOutOfReach");
     }
 
     private void stopAllDelegates(ServerLevel level, EntityMaid maid, long gameTime) {
@@ -1373,6 +2235,10 @@ public class TerminalBehavior extends Behavior<EntityMaid> {
         }
         delegateBehaviors.clear();
         activeDelegateTask = null;
+        activeDelegateSuppressRangedMove = false;
+        activeDelegateSkippedMoveCount = 0;
+        loggedCombatProfileKey = null;
+        resetRangedCombatMovement(maid);
     }
 
     private boolean tryRefillToolFromBackpack(EntityMaid maid) {

@@ -2,6 +2,7 @@ package com.lingsan1225.maiddispatch.compat.sophisticated;
 
 import com.lingsan1225.maiddispatch.block.MaidRestStationBlockEntity;
 import com.lingsan1225.maiddispatch.maid.BackpackCourierBinding;
+import com.lingsan1225.maiddispatch.maid.CombatSupportService;
 import com.lingsan1225.maiddispatch.maid.WirelessIORouter;
 import com.lingsan1225.maiddispatch.phone.PhoneWishData;
 import com.lingsan1225.maiddispatch.util.BridgeSounds;
@@ -97,6 +98,7 @@ public final class BackpackCourierService {
             if (WirelessIORouter.isIoSlotBlocked(ioSlotConfig, slot)) continue;
             ItemStack inSlot = backpack.getStackInSlot(slot);
             if (inSlot.isEmpty()) continue;
+            if (CombatSupportService.isArmoryProtectedStack(maid, inSlot)) continue;
             if (extraItemFilter != null && !extraItemFilter.test(inSlot)) continue;
             if (extraItemFilter == null && !WirelessIORouter.passesStationDepositSafetyFilter(level, station, inSlot)) continue;
             if (!WirelessIORouter.passesIoFilter(ioFilter, ioBlacklist, inSlot)) continue;
@@ -121,6 +123,7 @@ public final class BackpackCourierService {
             if (WirelessIORouter.isIoSlotBlocked(ioSlotConfig, matrixIdx)) continue;
             ItemStack inSlot = hands.getStackInSlot(h);
             if (inSlot.isEmpty()) continue;
+            if (CombatSupportService.isArmoryProtectedStack(maid, inSlot)) continue;
             if (extraItemFilter != null && !extraItemFilter.test(inSlot)) continue;
             if (extraItemFilter == null && !WirelessIORouter.passesStationDepositSafetyFilter(level, station, inSlot)) continue;
             if (!WirelessIORouter.passesIoFilter(ioFilter, ioBlacklist, inSlot)) continue;

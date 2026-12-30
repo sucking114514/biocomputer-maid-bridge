@@ -1,8 +1,10 @@
 package com.lingsan1225.maiddispatch.maid;
 
+import com.lingsan1225.maiddispatch.BiocomputerMaidBridge;
 import com.lingsan1225.maiddispatch.block.CreativeWorkboxBlockEntity;
 import com.lingsan1225.maiddispatch.block.MaidRestStationBlockEntity;
 import com.lingsan1225.maiddispatch.data.MaidTerminalData;
+import com.lingsan1225.maiddispatch.data.StationTaskOrder;
 import com.github.tartaricacid.touhoulittlemaid.compat.gun.common.GunCommonUtil;
 import com.github.tartaricacid.touhoulittlemaid.entity.passive.EntityMaid;
 import net.minecraft.core.HolderLookup;
@@ -16,8 +18,10 @@ import net.minecraft.server.level.ServerLevel;
 import net.minecraft.tags.ItemTags;
 import net.minecraft.tags.TagKey;
 import net.minecraft.world.Containers;
+import net.minecraft.world.InteractionHand;
 import net.minecraft.world.entity.EquipmentSlot;
 import net.minecraft.world.entity.ai.attributes.Attributes;
+import net.minecraft.world.entity.item.ItemEntity;
 import net.minecraft.world.item.ArmorItem;
 import net.minecraft.world.item.ArrowItem;
 import net.minecraft.world.item.AxeItem;
@@ -31,14 +35,22 @@ import net.minecraft.world.item.ShieldItem;
 import net.minecraft.world.item.SwordItem;
 import net.minecraft.world.item.TridentItem;
 import net.minecraft.world.item.component.ItemAttributeModifiers;
+import net.minecraft.world.phys.AABB;
 import net.neoforged.neoforge.common.Tags;
 import net.neoforged.neoforge.items.IItemHandler;
 import net.neoforged.neoforge.items.ItemHandlerHelper;
 import org.jetbrains.annotations.Nullable;
 
+import java.util.ArrayList;
+import java.util.EnumSet;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
+import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.Predicate;
 
 /**
@@ -61,6 +73,55 @@ public final class CombatSupportService {
 
     public static final int MIN_AMMO_COUNT = 16;
     public static final int MAX_AMMO_COUNT = 512;
+    public static final double DROP_RECOVER_RADIUS = 6.0;
+    public static final String LOSS_REASON_MISSING_ON_MAID = "missing_on_maid";
+    public static final String LOSS_REASON_UNBIND = "missing_on_unbind";
+    public static final String LOSS_REASON_MAID_DEATH = "missing_on_death";
+
+    private static final Map<UUID, Long> LAST_RETURN_ATTEMPT_TICK = new ConcurrentHashMap<>();
+
+    public record LostGearReleaseResult(
+        int releasedCount,
+        List<String> lostDetails
+    ) {
+        public static final LostGearReleaseResult EMPTY = new LostGearReleaseResult(0, List.of());
+    }
+
+    public record ReturnGearResult(
+        int returnedItems,
+        int missingCount,
+        int keptOnMaidCount,
+        boolean armoryUnavailable,
+        List<String> missingDetails
+    ) {
+        public static final ReturnGearResult EMPTY = new ReturnGearResult(0, 0, 0, false, List.of());
+    }
+
+    public record SelfHealResult(
+        int reconciledCount,
+        int returnedItems,
+        int lostReleasedCount,
+        int remainingOnMaidCount,
+        boolean armoryUnavailable,
+        List<String> lostDetails,
+        List<String> remainingOnMaidDetails
+    ) {
+        public static final SelfHealResult EMPTY = new SelfHealResult(0, 0, 0, 0, false, List.of(), List.of());
+    }
+
+    public record EquipArmoryResult(
+        int equippedParts,
+        int recoveredCount,
+        int lostReleasedCount,
+        int remainingUnreturnedCount,
+        String blockReason,
+        List<String> lostDetails,
+        List<String> unreturnedDetails
+    ) {
+        public EquipArmoryResult(int equippedParts, int recoveredCount, int lostReleasedCount, String blockReason) {
+            this(equippedParts, recoveredCount, lostReleasedCount, 0, blockReason, List.of(), List.of());
+        }
+    }
 
     public static final List<String> ALL_COMBAT_MODES = List.of(
         "attack", "ranged_attack", "crossbow_attack", "danmaku_attack", "gun_attack"
@@ -303,6 +364,43 @@ public final class CombatSupportService {
         };
     }
 
+    public static String slotKeyDisplayName(@Nullable String slotKey) {
+        if (slotKey == null || slotKey.isBlank()) return "装备";
+        return switch (slotKey) {
+            case "head" -> "头盔";
+            case "chest" -> "胸甲";
+            case "legs" -> "护腿";
+            case "feet" -> "靴子";
+            case "mainhand" -> "主手";
+            case "offhand" -> "副手";
+            case "ammo" -> "弹药";
+            default -> slotKey;
+        };
+    }
+
+    public static String combatModeDisplayName(@Nullable String combatMode) {
+        if (combatMode == null || combatMode.isBlank()) return "近战";
+        return switch (combatMode) {
+            case "ranged_attack" -> "弓箭";
+            case "crossbow_attack" -> "弩箭";
+            case "danmaku_attack" -> "弹幕";
+            case "gun_attack" -> "枪械";
+            default -> "近战";
+        };
+    }
+
+    public static String describeLedgerEntry(HolderLookup.Provider reg, CompoundTag entry) {
+        if (entry == null || entry.isEmpty()) return "未知装备";
+        String slotDisplay = slotKeyDisplayName(entry.getString("Slot"));
+        ItemStack refItem = ItemStack.parseOptional(reg, entry.getCompound("Item"));
+        if (refItem.isEmpty()) {
+            return slotDisplay + "·未知物品";
+        }
+        String name = refItem.getHoverName().getString();
+        int count = entry.contains("Count") ? entry.getInt("Count") : refItem.getCount();
+        return count > 1 ? (slotDisplay + "·" + name + "×" + count) : (slotDisplay + "·" + name);
+    }
+
     private static boolean hasCreativeWorkbox(List<IItemHandler> handlers) {
         if (handlers == null || handlers.isEmpty()) return false;
         for (IItemHandler h : handlers) {
@@ -442,7 +540,7 @@ public final class CombatSupportService {
     }
 
     /**
-     * 为即将空降的支援女仆从休息站军械库穿戴装备，并记录借出清单与暂存原装备。
+     * 为即将空降的支援女仆从休息站军械库穿戴装备，并记录借出清单与暂存原装备（保留旧 int 返回签名兼容既有调用点）。
      * @param ammoQuota 本名女仆可领取的弹药上限（支持由外部按总库存均分后传入，支持超过 64 发的多组抽取）
      * @return 成功从军械库借出的槽位件数（弹药按 1 项计）
      */
@@ -453,28 +551,73 @@ public final class CombatSupportService {
         MaidTerminalData data,
         int ammoQuota
     ) {
-        // 防覆盖旧账本：若女仆身上已有未结算的借出装备或暂存原装备，先尝试结算，仍未结清则拒绝再次借装覆盖
+        return equipFromArmoryDetailed(stationLevel, station, maid, data, ammoQuota).equippedParts();
+    }
+
+    /**
+     * 武装支援借装完整入口（含旧账对账归还、确认遗失账本审计释放与详细结果回报）：
+     * 1. 若女仆已有未结清借出装备或暂存原装备，先触发统一自愈（对账归位 → 归还军械库 → 确认遗失条目转入 {@code LostArmoryGear}）；
+     * 2. 绝不清空 {@code StashedOriginalGear}，保障原工程工具始终安全还原；
+     * 3. 若个别借出件因军械库已满仍留在女仆身上，保留其账本、将其重新穿回对应槽位并仅跳过该槽位重复借装，绝不阻塞其余槽位正常配装。
+     */
+    public static EquipArmoryResult equipFromArmoryDetailed(
+        ServerLevel stationLevel,
+        MaidRestStationBlockEntity station,
+        EntityMaid maid,
+        MaidTerminalData data,
+        int ammoQuota
+    ) {
+        int recoveredCount = 0;
+        int lostReleasedCount = 0;
+        List<String> lostDetails = new ArrayList<>();
+        List<String> unreturnedDetails = new ArrayList<>();
+
         if (data.hasLoanedArmoryGear() || data.hasStashedOriginalGear()) {
-            returnGearAndRestore(stationLevel, station, maid, data);
-            if (data.hasLoanedArmoryGear() || data.hasStashedOriginalGear()) {
-                return 0;
-            }
+            SelfHealResult heal = selfHealResidualArmoryLedger(
+                stationLevel, station, maid, data, LOSS_REASON_MISSING_ON_MAID
+            );
+            recoveredCount += heal.returnedItems();
+            lostReleasedCount += heal.lostReleasedCount();
+            lostDetails.addAll(heal.lostDetails());
+            unreturnedDetails.addAll(heal.remainingOnMaidDetails());
         }
 
         List<IItemHandler> armoryHandlers = WirelessIORouter.resolveArmoryHandlers(stationLevel, station, station.getArmoryIoTag());
         if (armoryHandlers.isEmpty()) {
-            return 0;
+            return new EquipArmoryResult(
+                0,
+                recoveredCount,
+                lostReleasedCount,
+                unreturnedDetails.size(),
+                "armory_unavailable",
+                List.copyOf(lostDetails),
+                List.copyOf(unreturnedDetails)
+            );
         }
         boolean creativeAvailable = hasCreativeWorkbox(armoryHandlers);
 
         HolderLookup.Provider reg = stationLevel.registryAccess();
         String combatMode = station.getSupportCombatMode();
-        ListTag loaned = new ListTag();
-        ListTag stashed = new ListTag();
+        // 保留尚未结清但仍物理存在于女仆身上的借出记录及暂存原装备，绝不因新借装覆盖丢失
+        ListTag loaned = data.getLoanedArmoryGear().copy();
+        ListTag stashed = data.getStashedOriginalGear().copy();
+        Set<String> alreadyLoanedSlots = new HashSet<>();
+        for (int i = 0; i < loaned.size(); i++) {
+            CompoundTag existingEntry = loaned.getCompound(i);
+            String existingSlot = existingEntry.getString("Slot");
+            if (!existingSlot.isBlank()) {
+                alreadyLoanedSlots.add(existingSlot);
+            }
+        }
+        if (!alreadyLoanedSlots.isEmpty()) {
+            // 若旧借装因军械库已满被退回背包，立即将其穿回原装备槽，避免空降时盾牌/武器滞留背包
+            reconcileLoanedGearOnMaid(stationLevel, station, maid, data, false);
+        }
         int equippedParts = 0;
 
         // 0..5：护甲 4 格 + 主手 + 副手（按当前战斗模式独立配装模板）
         for (int i = 0; i < 6; i++) {
+            if (alreadyLoanedSlots.contains(SLOT_KEYS[i])) continue;
             EquipmentSlot eqSlot = EQUIP_SLOTS[i];
             ItemStack template = station.getArmoryTemplate(combatMode, i);
             ItemStack borrowed = ItemStack.EMPTY;
@@ -521,7 +664,8 @@ public final class CombatSupportService {
 
         // 6：弹药槽（支持多组领取直到满足 ammoQuota 或军械库耗尽；记录每组借出数量，撤回时完整归还剩余弹药）
         int wantAmmo = Math.max(0, ammoQuota);
-        boolean shouldEquipAmmo = wantAmmo > 0 && (modeNeedsAmmo(combatMode)
+        boolean shouldEquipAmmo = !alreadyLoanedSlots.contains(SLOT_KEYS[SLOT_AMMO])
+            && wantAmmo > 0 && (modeNeedsAmmo(combatMode)
             || isGunItem(maid.getMainHandItem())
             || isBowWeapon(maid.getMainHandItem())
             || isCrossbowWeapon(maid.getMainHandItem()));
@@ -586,7 +730,711 @@ public final class CombatSupportService {
         data.setLoanedArmoryGear(loaned);
         data.setStashedOriginalGear(stashed);
         maid.setAndSyncData(MaidBridgeExtension.TERMINAL_DATA_KEY, data);
-        return equippedParts;
+
+        String blockReason = equippedParts > 0
+            ? ""
+            : (!alreadyLoanedSlots.isEmpty() ? "unreturned_loan_on_maid" : "armory_empty_or_no_match");
+        return new EquipArmoryResult(
+            equippedParts,
+            recoveredCount,
+            lostReleasedCount,
+            unreturnedDetails.size(),
+            blockReason,
+            List.copyOf(lostDetails),
+            List.copyOf(unreturnedDetails)
+        );
+    }
+
+    /**
+     * 快速判定女仆当前是否存在借出军械库装备或暂存原装备（供卸货/缓存逻辑 O(1) 判定）。
+     */
+    public static boolean hasArmoryProtectedState(@Nullable EntityMaid maid) {
+        if (maid == null || MaidBridgeExtension.TERMINAL_DATA_KEY == null) return false;
+        MaidTerminalData data = maid.getData(MaidBridgeExtension.TERMINAL_DATA_KEY);
+        return data != null && (data.hasLoanedArmoryGear() || data.hasStashedOriginalGear());
+    }
+
+    /**
+     * 检查物品是否属于当前女仆的借出军械库装备（含借出弹药 refItem）或暂存原装备，使用组件精确匹配防误卸货。
+     */
+    public static boolean isArmoryProtectedStack(@Nullable EntityMaid maid, @Nullable ItemStack stack) {
+        if (maid == null || stack == null || stack.isEmpty()) return false;
+        if (MaidBridgeExtension.TERMINAL_DATA_KEY == null) return false;
+        MaidTerminalData data = maid.getData(MaidBridgeExtension.TERMINAL_DATA_KEY);
+        if (data == null || (!data.hasLoanedArmoryGear() && !data.hasStashedOriginalGear())) return false;
+
+        HolderLookup.Provider reg = maid.level().registryAccess();
+        ListTag loaned = data.getLoanedArmoryGear();
+        for (int i = 0; i < loaned.size(); i++) {
+            CompoundTag entry = loaned.getCompound(i);
+            String slotKey = entry.getString("Slot");
+            ItemStack refItem = ItemStack.parseOptional(reg, entry.getCompound("Item"));
+            if (refItem.isEmpty()) continue;
+            if (SLOT_KEYS[SLOT_AMMO].equals(slotKey)) {
+                if (ItemStack.isSameItemSameComponents(stack, refItem)) {
+                    return true;
+                }
+            } else if (matchesLoanedGear(stack, refItem)) {
+                return true;
+            }
+        }
+        ListTag stashed = data.getStashedOriginalGear();
+        for (int i = 0; i < stashed.size(); i++) {
+            CompoundTag entry = stashed.getCompound(i);
+            ItemStack refItem = ItemStack.parseOptional(reg, entry.getCompound("Item"));
+            if (!refItem.isEmpty() && matchesLoanedGear(stack, refItem)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    public static boolean wasReturnAttemptedRecently(@Nullable UUID maidUuid, long nowGameTime, long windowTicks) {
+        if (maidUuid == null) return false;
+        Long prev = LAST_RETURN_ATTEMPT_TICK.get(maidUuid);
+        if (prev == null) return false;
+        long delta = nowGameTime - prev;
+        return delta >= 0L && delta < windowTicks;
+    }
+
+    public static void clearReturnAttemptRecord(@Nullable UUID maidUuid) {
+        if (maidUuid != null) {
+            LAST_RETURN_ATTEMPT_TICK.remove(maidUuid);
+        }
+    }
+
+    private static void recordReturnAttempt(EntityMaid maid) {
+        long now = maid.level().getGameTime();
+        if (LAST_RETURN_ATTEMPT_TICK.size() > 256) {
+            LAST_RETURN_ATTEMPT_TICK.entrySet().removeIf(e -> Math.abs(now - e.getValue()) > 1200L);
+        }
+        LAST_RETURN_ATTEMPT_TICK.put(maid.getUUID(), now);
+    }
+
+    private static boolean isCombatSupportOrder(MaidTerminalData data) {
+        StationTaskOrder ord = data.getActiveOrder();
+        return ord != null && ord.kind() == StationTaskOrder.OrderKind.COMBAT_SUPPORT;
+    }
+
+    /**
+     * 对账并恢复女仆身上错位的借出军械库装备（非弹药槽位）：
+     * 依次扫描 {@code getHideInv()}、{@code getAvailableBackpackInv()}、主副手、{@code getMaidBauble()}、{@code getTaskInv()}，
+     * 武装支援或归还场景下亦扫描女仆周围 6 格内匹配的 {@link ItemEntity}；找到后以无损/可回滚方式戴回原记录装备槽。
+     *
+     * @return 本次成功归位的装备件数
+     */
+    public static int reconcileLoanedGearOnMaid(
+        @Nullable ServerLevel stationLevel,
+        @Nullable MaidRestStationBlockEntity station,
+        EntityMaid maid,
+        MaidTerminalData data
+    ) {
+        return reconcileLoanedGearOnMaid(stationLevel, station, maid, data, false);
+    }
+
+    public static int reconcileLoanedGearOnMaid(
+        @Nullable ServerLevel stationLevel,
+        @Nullable MaidRestStationBlockEntity station,
+        EntityMaid maid,
+        MaidTerminalData data,
+        boolean forReturn
+    ) {
+        if (maid == null || !maid.isAlive() || maid.level().isClientSide()) return 0;
+        if (!data.hasLoanedArmoryGear()) return 0;
+
+        HolderLookup.Provider reg = stationLevel != null ? stationLevel.registryAccess() : maid.level().registryAccess();
+        ListTag loaned = data.getLoanedArmoryGear();
+        EnumSet<EquipmentSlot> satisfiedLoanSlots = EnumSet.noneOf(EquipmentSlot.class);
+
+        // 先标记所有已经稳妥穿戴在目标槽位上的借出装备，防止扫描另一只手时误拆其他已就位借装
+        for (int i = 0; i < loaned.size(); i++) {
+            CompoundTag entry = loaned.getCompound(i);
+            String slotKey = entry.getString("Slot");
+            if (SLOT_KEYS[SLOT_AMMO].equals(slotKey)) continue;
+            EquipmentSlot eqSlot = parseEquipmentSlot(slotKey);
+            if (eqSlot == null) continue;
+            ItemStack refItem = ItemStack.parseOptional(reg, entry.getCompound("Item"));
+            if (refItem.isEmpty()) continue;
+            ItemStack worn = maid.getItemBySlot(eqSlot);
+            if (!worn.isEmpty() && matchesLoanedGear(worn, refItem)) {
+                satisfiedLoanSlots.add(eqSlot);
+            }
+        }
+
+        boolean allowDropPickup = forReturn || data.isInCombatSupport() || isCombatSupportOrder(data);
+        int reconciledCount = 0;
+
+        for (int i = 0; i < loaned.size(); i++) {
+            CompoundTag entry = loaned.getCompound(i);
+            String slotKey = entry.getString("Slot");
+            if (SLOT_KEYS[SLOT_AMMO].equals(slotKey)) continue;
+            EquipmentSlot eqSlot = parseEquipmentSlot(slotKey);
+            if (eqSlot == null || satisfiedLoanSlots.contains(eqSlot)) continue;
+            ItemStack refItem = ItemStack.parseOptional(reg, entry.getCompound("Item"));
+            if (refItem.isEmpty()) continue;
+
+            // 日常巡检不打断正在进行的进食/举盾/拉弓动作；进食期间亦暂不写副手以避开 TLM completeUsingItem 回手竞争
+            if (!forReturn && maid.isUsingItem()) {
+                InteractionHand usedHand = maid.getUsedItemHand();
+                if (eqSlot == EquipmentSlot.MAINHAND && usedHand == InteractionHand.MAIN_HAND) {
+                    continue;
+                }
+                if (eqSlot == EquipmentSlot.OFFHAND
+                    && (usedHand == InteractionHand.OFF_HAND || MaidRestStationBlockEntity.isEdibleFood(maid.getUseItem()))) {
+                    continue;
+                }
+            }
+
+            boolean restored = tryRecoverFromHandler(maid, station, eqSlot, slotKey, refItem, maid.getHideInv(), "hideInv")
+                || tryRecoverFromHandler(maid, station, eqSlot, slotKey, refItem, maid.getAvailableBackpackInv(), "backpack")
+                || tryRecoverFromOtherHand(maid, station, eqSlot, slotKey, refItem, satisfiedLoanSlots, forReturn)
+                || tryRecoverFromHandler(maid, station, eqSlot, slotKey, refItem, maid.getMaidBauble(), "bauble")
+                || tryRecoverFromHandler(maid, station, eqSlot, slotKey, refItem, maid.getTaskInv(), "taskInv")
+                || (allowDropPickup && tryRecoverFromNearbyDrops(maid, station, eqSlot, slotKey, refItem));
+
+            if (restored) {
+                satisfiedLoanSlots.add(eqSlot);
+                reconciledCount++;
+            }
+        }
+        return reconciledCount;
+    }
+
+    /**
+     * 统一释放女仆身上已确认彻底遗失的借出装备旧账（兼容 int 返回签名）。
+     */
+    public static int releaseUnrecoverableLoanLedger(
+        @Nullable ServerLevel stationLevel,
+        @Nullable MaidRestStationBlockEntity station,
+        EntityMaid maid,
+        MaidTerminalData data,
+        @Nullable String reason
+    ) {
+        return releaseUnrecoverableLoanLedgerDetailed(stationLevel, station, maid, data, reason).releasedCount();
+    }
+
+    /**
+     * 统一释放女仆身上已确认彻底遗失的借出装备旧账并返回中文明细列表：
+     * - 仅当军械库可达（或休息站已不存在）且该件借出装备在女仆全部容器与周围 6 格掉落物中均找不到时，才移出 {@code LoanedArmoryGear} 并记入 {@code LostArmoryGear} 审计列表；
+     * - 若装备仍物理留在女仆身上（例如军械库已满导致退回），绝不误判遗失；
+     * - 绝不清空 {@code StashedOriginalGear}，保障暂存原工程工具始终安全保留待还原。
+     */
+    public static LostGearReleaseResult releaseUnrecoverableLoanLedgerDetailed(
+        @Nullable ServerLevel stationLevel,
+        @Nullable MaidRestStationBlockEntity station,
+        EntityMaid maid,
+        MaidTerminalData data,
+        @Nullable String reason
+    ) {
+        if (maid == null || maid.level().isClientSide() || !data.hasLoanedArmoryGear()) {
+            return LostGearReleaseResult.EMPTY;
+        }
+
+        // 休息站仍在但军械库暂不可用/未配置时，不把可能仍在身上的借装错判为遗失
+        if (station != null && stationLevel != null) {
+            List<IItemHandler> armoryHandlers = WirelessIORouter.resolveArmoryHandlers(stationLevel, station, station.getArmoryIoTag());
+            if (armoryHandlers.isEmpty()) {
+                return LostGearReleaseResult.EMPTY;
+            }
+        }
+
+        // 释放前再做一次全容器与附近掉落物对账，尽量抢救可找回的装备
+        reconcileLoanedGearOnMaid(stationLevel, station, maid, data, true);
+
+        HolderLookup.Provider reg = stationLevel != null ? stationLevel.registryAccess() : maid.level().registryAccess();
+        long nowTick = stationLevel != null ? stationLevel.getGameTime() : maid.level().getGameTime();
+        String effectiveReason = (reason == null || reason.isBlank()) ? LOSS_REASON_MISSING_ON_MAID : reason;
+
+        ListTag loaned = data.getLoanedArmoryGear();
+        ListTag remainingLoans = new ListTag();
+        List<String> logDetails = new ArrayList<>();
+        List<String> displayDetails = new ArrayList<>();
+        int releasedCount = 0;
+
+        for (int i = 0; i < loaned.size(); i++) {
+            CompoundTag entry = loaned.getCompound(i);
+            String slotKey = entry.getString("Slot");
+            ItemStack refItem = ItemStack.parseOptional(reg, entry.getCompound("Item"));
+            if (refItem.isEmpty()) {
+                releasedCount++;
+                logDetails.add(slotKey + "=<empty>");
+                displayDetails.add(slotKeyDisplayName(slotKey) + "·未知物品");
+                continue;
+            }
+
+            if (isLoanedEntryPresentOnMaidOrNearby(maid, slotKey, refItem, true)) {
+                remainingLoans.add(entry.copy());
+                continue;
+            }
+
+            CompoundTag lostEntry = new CompoundTag();
+            lostEntry.putString("Slot", slotKey);
+            lostEntry.put("Item", entry.getCompound("Item").copy());
+            if (entry.contains("Count")) {
+                lostEntry.putInt("Count", entry.getInt("Count"));
+            }
+            lostEntry.putString("Reason", effectiveReason);
+            lostEntry.putLong("Tick", nowTick);
+            data.appendLostArmoryGear(lostEntry);
+
+            releasedCount++;
+            logDetails.add(slotKey + "=" + refItem.getHoverName().getString());
+            displayDetails.add(describeLedgerEntry(reg, entry));
+        }
+
+        if (releasedCount > 0) {
+            data.setLoanedArmoryGear(remainingLoans);
+            if (remainingLoans.isEmpty() && !isCombatSupportOrder(data)) {
+                data.setInCombatSupport(false);
+            }
+            maid.setAndSyncData(MaidBridgeExtension.TERMINAL_DATA_KEY, data);
+            BiocomputerMaidBridge.LOGGER.warn(
+                "[MaidDispatchHub] CombatSupport releaseUnrecoverableLoanLedger: moved {} missing loaned gear item(s) to LostArmoryGear on maid {} [{}] (reason={}).",
+                releasedCount, maid.getDisplayName().getString(), String.join(", ", logDetails), effectiveReason
+            );
+        }
+        return new LostGearReleaseResult(releasedCount, List.copyOf(displayDetails));
+    }
+
+    /**
+     * 存量坏档 / 残留借还账本一站式首刻自愈入口：
+     * 1. 先全容器与附近 6 格掉落物对账，尽量找回错位借出装备并归还军械库、完整还原暂存原装备；
+     * 2. 若军械库可达且仍有装备在女仆全身与周围 6 格均已彻底缺失，当场一次性转入 {@code LostArmoryGear} 并清空阻塞借出账本，
+     *    日志仅输出一条明确摘要，杜绝跨 tick 重复刷屏 {@code not found (kept in ledger)}；
+     * 3. 若装备仍物理留在女仆身上（如军械库满）或军械库暂不可用，则安全保留账本与物品，绝不误判遗失。
+     */
+    public static SelfHealResult selfHealResidualArmoryLedger(
+        @Nullable ServerLevel stationLevel,
+        @Nullable MaidRestStationBlockEntity station,
+        EntityMaid maid,
+        MaidTerminalData data,
+        @Nullable String reason
+    ) {
+        if (maid == null || maid.level().isClientSide()) return SelfHealResult.EMPTY;
+        if (!data.hasLoanedArmoryGear() && !data.hasStashedOriginalGear()) {
+            if (data.isInCombatSupport() && !isCombatSupportOrder(data)) {
+                data.setInCombatSupport(false);
+                maid.setAndSyncData(MaidBridgeExtension.TERMINAL_DATA_KEY, data);
+            }
+            return SelfHealResult.EMPTY;
+        }
+
+        if (maid.isUsingItem()) {
+            maid.stopUsingItem();
+        }
+
+        int reconciled = reconcileLoanedGearOnMaid(stationLevel, station, maid, data, true);
+        ReturnGearResult ret = returnGearAndRestoreDetailed(stationLevel, station, maid, data, true);
+        int returnedItems = ret.returnedItems();
+
+        if (data.hasLoanedArmoryGear() && !ret.armoryUnavailable()) {
+            int reconciledAgain = reconcileLoanedGearOnMaid(stationLevel, station, maid, data, true);
+            reconciled += reconciledAgain;
+            if (reconciledAgain > 0) {
+                ret = returnGearAndRestoreDetailed(stationLevel, station, maid, data, true);
+                returnedItems += ret.returnedItems();
+            }
+        }
+
+        LostGearReleaseResult lost = LostGearReleaseResult.EMPTY;
+        if (data.hasLoanedArmoryGear() && !ret.armoryUnavailable() && ret.missingCount() > 0) {
+            lost = releaseUnrecoverableLoanLedgerDetailed(stationLevel, station, maid, data, reason);
+        }
+
+        HolderLookup.Provider reg = stationLevel != null ? stationLevel.registryAccess() : maid.level().registryAccess();
+        List<String> remainingOnMaidDetails = new ArrayList<>();
+        if (data.hasLoanedArmoryGear()) {
+            ListTag remLoans = data.getLoanedArmoryGear();
+            for (int i = 0; i < remLoans.size(); i++) {
+                remainingOnMaidDetails.add(describeLedgerEntry(reg, remLoans.getCompound(i)));
+            }
+        }
+
+        if (returnedItems > 0 && lost.releasedCount() == 0) {
+            BiocomputerMaidBridge.LOGGER.info(
+                "[MaidDispatchHub] CombatSupport selfHealResidualArmoryLedger: auto-recovered and returned {} residual loaned gear item(s) on maid {}.",
+                returnedItems, maid.getDisplayName().getString()
+            );
+        }
+
+        return new SelfHealResult(
+            reconciled,
+            returnedItems,
+            lost.releasedCount(),
+            remainingOnMaidDetails.size(),
+            ret.armoryUnavailable(),
+            lost.lostDetails(),
+            List.copyOf(remainingOnMaidDetails)
+        );
+    }
+
+    /**
+     * 女仆解绑前统一安全结算军械借还账本与暂存原装备：
+     * - 尽量找回并归还所有借出装备、100% 还原暂存原工程工具；
+     * - 确认已遗失的条目写入遗失审计并打一次明确日志；
+     * - 若仍有因军械库已满/不可达留在女仆身上的借出件，输出一条 INFO 提示以免静默脱账。
+     */
+    public static SelfHealResult settleArmoryOnUnbind(
+        @Nullable ServerLevel stationLevel,
+        @Nullable MaidRestStationBlockEntity station,
+        EntityMaid maid,
+        MaidTerminalData data,
+        @Nullable String reason
+    ) {
+        if (maid == null || maid.level().isClientSide()) return SelfHealResult.EMPTY;
+        if (!data.hasLoanedArmoryGear() && !data.hasStashedOriginalGear() && !data.isInCombatSupport()) {
+            return SelfHealResult.EMPTY;
+        }
+        String effectiveReason = (reason == null || reason.isBlank()) ? LOSS_REASON_UNBIND : reason;
+        SelfHealResult res = selfHealResidualArmoryLedger(stationLevel, station, maid, data, effectiveReason);
+        if (res.remainingOnMaidCount() > 0) {
+            BiocomputerMaidBridge.LOGGER.info(
+                "[MaidDispatchHub] CombatSupport settleArmoryOnUnbind: {} loaned gear item(s) stayed with maid {} on unbind [{}] (armoryUnavailable={}).",
+                res.remainingOnMaidCount(),
+                maid.getDisplayName().getString(),
+                String.join(", ", res.remainingOnMaidDetails()),
+                res.armoryUnavailable()
+            );
+        }
+        clearReturnAttemptRecord(maid.getUUID());
+        return res;
+    }
+
+    private static boolean tryRecoverFromHandler(
+        EntityMaid maid,
+        @Nullable MaidRestStationBlockEntity station,
+        EquipmentSlot eqSlot,
+        String slotKey,
+        ItemStack refItem,
+        @Nullable IItemHandler sourceHandler,
+        String sourceName
+    ) {
+        if (sourceHandler == null || sourceHandler.getSlots() <= 0) return false;
+        IItemHandler bp = maid.getAvailableBackpackInv();
+
+        for (int s = 0; s < sourceHandler.getSlots(); s++) {
+            ItemStack cur = sourceHandler.getStackInSlot(s);
+            if (cur.isEmpty() || !matchesLoanedGear(cur, refItem)) continue;
+
+            ItemStack sim = sourceHandler.extractItem(s, 1, true);
+            if (sim.isEmpty() || !matchesLoanedGear(sim, refItem)) continue;
+
+            ItemStack displaced = maid.getItemBySlot(eqSlot);
+            ItemStack recovered = sourceHandler.extractItem(s, 1, false);
+            if (recovered.isEmpty()) continue;
+
+            if (!displaced.isEmpty()) {
+                ItemStack simRem = ItemHandlerHelper.insertItemStacked(bp, displaced.copy(), true);
+                if (!simRem.isEmpty() && sourceHandler != bp) {
+                    simRem = sourceHandler.insertItem(s, simRem, true);
+                }
+                if (!simRem.isEmpty()) {
+                    rollbackRecoveredToHandler(maid, bp, sourceHandler, s, recovered);
+                    return false;
+                }
+
+                ItemStack actualRem = insertIntoBackpackPreferFoodSlot(station, bp, displaced.copy());
+                if (!actualRem.isEmpty() && sourceHandler != bp) {
+                    actualRem = sourceHandler.insertItem(s, actualRem, false);
+                }
+                if (!actualRem.isEmpty()) {
+                    if (actualRem.getCount() == displaced.getCount()) {
+                        rollbackRecoveredToHandler(maid, bp, sourceHandler, s, recovered);
+                        return false;
+                    }
+                    ItemStack fallbackRem = ItemHandlerHelper.insertItemStacked(bp, actualRem, false);
+                    if (!fallbackRem.isEmpty()) {
+                        Containers.dropItemStack(maid.level(), maid.getX(), maid.getY() + 0.5, maid.getZ(), fallbackRem);
+                    }
+                }
+            }
+
+            maid.setItemSlot(eqSlot, recovered);
+            BiocomputerMaidBridge.LOGGER.info(
+                "[MaidDispatchHub] CombatSupport reconcileLoanedGearOnMaid: restored {} to slot {} on maid {} from {}[{}].",
+                recovered.getHoverName().getString(), slotKey, maid.getDisplayName().getString(), sourceName, s
+            );
+            return true;
+        }
+        return false;
+    }
+
+    private static void rollbackRecoveredToHandler(
+        EntityMaid maid,
+        IItemHandler bp,
+        IItemHandler sourceHandler,
+        int sourceSlot,
+        ItemStack recovered
+    ) {
+        ItemStack rem = sourceHandler.insertItem(sourceSlot, recovered, false);
+        if (!rem.isEmpty()) {
+            rem = ItemHandlerHelper.insertItemStacked(bp, rem, false);
+        }
+        if (!rem.isEmpty()) {
+            Containers.dropItemStack(maid.level(), maid.getX(), maid.getY() + 0.5, maid.getZ(), rem);
+        }
+    }
+
+    private static boolean tryRecoverFromOtherHand(
+        EntityMaid maid,
+        @Nullable MaidRestStationBlockEntity station,
+        EquipmentSlot eqSlot,
+        String slotKey,
+        ItemStack refItem,
+        Set<EquipmentSlot> satisfiedLoanSlots,
+        boolean forReturn
+    ) {
+        IItemHandler bp = maid.getAvailableBackpackInv();
+        EquipmentSlot[] hands = {EquipmentSlot.MAINHAND, EquipmentSlot.OFFHAND};
+        for (EquipmentSlot otherHand : hands) {
+            if (otherHand == eqSlot || satisfiedLoanSlots.contains(otherHand)) continue;
+            if (!forReturn && maid.isUsingItem()) {
+                InteractionHand usedHand = maid.getUsedItemHand();
+                if ((otherHand == EquipmentSlot.MAINHAND && usedHand == InteractionHand.MAIN_HAND)
+                    || (otherHand == EquipmentSlot.OFFHAND && usedHand == InteractionHand.OFF_HAND)) {
+                    continue;
+                }
+            }
+            ItemStack otherStack = maid.getItemBySlot(otherHand);
+            if (otherStack.isEmpty() || !matchesLoanedGear(otherStack, refItem)) continue;
+
+            ItemStack displaced = maid.getItemBySlot(eqSlot);
+            if (otherStack.getCount() == 1) {
+                ItemStack recovered = otherStack.copy();
+                if (displaced.isEmpty()) {
+                    maid.setItemSlot(otherHand, ItemStack.EMPTY);
+                } else if (ItemHandlerHelper.insertItemStacked(bp, displaced.copy(), true).isEmpty()) {
+                    maid.setItemSlot(otherHand, ItemStack.EMPTY);
+                    ItemStack rem = insertIntoBackpackPreferFoodSlot(station, bp, displaced.copy());
+                    if (!rem.isEmpty()) {
+                        maid.setItemSlot(otherHand, rem);
+                    }
+                } else {
+                    // 背包满时直接在两槽位之间无损对调
+                    maid.setItemSlot(otherHand, displaced.copy());
+                }
+                maid.setItemSlot(eqSlot, recovered);
+                BiocomputerMaidBridge.LOGGER.info(
+                    "[MaidDispatchHub] CombatSupport reconcileLoanedGearOnMaid: restored {} to slot {} on maid {} from {}.",
+                    recovered.getHoverName().getString(), slotKey, maid.getDisplayName().getString(), otherHand.getName()
+                );
+                return true;
+            } else {
+                if (!displaced.isEmpty() && !ItemHandlerHelper.insertItemStacked(bp, displaced.copy(), true).isEmpty()) {
+                    return false;
+                }
+                ItemStack remainOther = otherStack.copy();
+                ItemStack recovered = remainOther.split(1);
+                if (!displaced.isEmpty()) {
+                    ItemStack rem = insertIntoBackpackPreferFoodSlot(station, bp, displaced.copy());
+                    if (!rem.isEmpty()) {
+                        if (rem.getCount() == displaced.getCount()) {
+                            return false;
+                        }
+                        Containers.dropItemStack(maid.level(), maid.getX(), maid.getY() + 0.5, maid.getZ(), rem);
+                    }
+                }
+                maid.setItemSlot(otherHand, remainOther);
+                maid.setItemSlot(eqSlot, recovered);
+                BiocomputerMaidBridge.LOGGER.info(
+                    "[MaidDispatchHub] CombatSupport reconcileLoanedGearOnMaid: restored {} to slot {} on maid {} from {}.",
+                    recovered.getHoverName().getString(), slotKey, maid.getDisplayName().getString(), otherHand.getName()
+                );
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static boolean tryRecoverFromNearbyDrops(
+        EntityMaid maid,
+        @Nullable MaidRestStationBlockEntity station,
+        EquipmentSlot eqSlot,
+        String slotKey,
+        ItemStack refItem
+    ) {
+        ItemEntity bestDrop = findNearestMatchingDrop(maid, refItem);
+        if (bestDrop == null) return false;
+
+        IItemHandler bp = maid.getAvailableBackpackInv();
+        ItemStack displaced = maid.getItemBySlot(eqSlot);
+        if (!displaced.isEmpty() && !ItemHandlerHelper.insertItemStacked(bp, displaced.copy(), true).isEmpty()) {
+            return false;
+        }
+
+        ItemStack dropStack = bestDrop.getItem();
+        if (dropStack.isEmpty() || !matchesLoanedGear(dropStack, refItem)) return false;
+
+        ItemStack recovered;
+        if (dropStack.getCount() <= 1) {
+            recovered = dropStack.copy();
+            bestDrop.discard();
+        } else {
+            recovered = dropStack.split(1);
+            bestDrop.setItem(dropStack);
+        }
+
+        if (!displaced.isEmpty()) {
+            ItemStack rem = insertIntoBackpackPreferFoodSlot(station, bp, displaced.copy());
+            if (!rem.isEmpty()) {
+                Containers.dropItemStack(maid.level(), maid.getX(), maid.getY() + 0.5, maid.getZ(), rem);
+            }
+        }
+
+        maid.setItemSlot(eqSlot, recovered);
+        BiocomputerMaidBridge.LOGGER.info(
+            "[MaidDispatchHub] CombatSupport reconcileLoanedGearOnMaid: restored {} to slot {} on maid {} from nearby_drop.",
+            recovered.getHoverName().getString(), slotKey, maid.getDisplayName().getString()
+        );
+        return true;
+    }
+
+    @Nullable
+    private static ItemEntity findNearestMatchingDrop(EntityMaid maid, ItemStack refItem) {
+        if (!(maid.level() instanceof ServerLevel maidLevel)) return null;
+        AABB box = maid.getBoundingBox().inflate(DROP_RECOVER_RADIUS);
+        double maxDistSqr = DROP_RECOVER_RADIUS * DROP_RECOVER_RADIUS;
+        List<ItemEntity> drops = maidLevel.getEntitiesOfClass(ItemEntity.class, box, e ->
+            e.isAlive() && !e.isRemoved() && !e.getItem().isEmpty() && matchesLoanedGear(e.getItem(), refItem)
+        );
+        ItemEntity best = null;
+        double bestDist = Double.MAX_VALUE;
+        for (ItemEntity e : drops) {
+            double d = e.distanceToSqr(maid);
+            if (d <= maxDistSqr && d < bestDist) {
+                bestDist = d;
+                best = e;
+            }
+        }
+        return best;
+    }
+
+    private static ItemStack insertIntoBackpackPreferFoodSlot(
+        @Nullable MaidRestStationBlockEntity station,
+        IItemHandler bp,
+        ItemStack stack
+    ) {
+        ItemStack rem = stack;
+        if (station != null && !rem.isEmpty() && MaidRestStationBlockEntity.isEdibleFood(rem)) {
+            int foodSlot = station.getFoodSlotIndex();
+            if (foodSlot >= 0 && foodSlot < bp.getSlots()) {
+                ItemStack existing = bp.getStackInSlot(foodSlot);
+                if (existing.isEmpty() || ItemStack.isSameItemSameComponents(existing, rem)) {
+                    rem = bp.insertItem(foodSlot, rem, false);
+                }
+            }
+        }
+        if (!rem.isEmpty()) {
+            rem = ItemHandlerHelper.insertItemStacked(bp, rem, false);
+        }
+        return rem;
+    }
+
+    private static boolean isLoanedEntryPresentOnMaidOrNearby(
+        EntityMaid maid,
+        String slotKey,
+        ItemStack refItem,
+        boolean checkNearbyDrops
+    ) {
+        if (SLOT_KEYS[SLOT_AMMO].equals(slotKey)) {
+            return handlerContainsExact(maid.getAvailableBackpackInv(), refItem)
+                || handlerContainsExact(maid.getHideInv(), refItem)
+                || ItemStack.isSameItemSameComponents(maid.getMainHandItem(), refItem)
+                || ItemStack.isSameItemSameComponents(maid.getOffhandItem(), refItem);
+        }
+        EquipmentSlot eqSlot = parseEquipmentSlot(slotKey);
+        if (eqSlot != null && matchesLoanedGear(maid.getItemBySlot(eqSlot), refItem)) {
+            return true;
+        }
+        if (handlerContainsLoaned(maid.getHideInv(), refItem)
+            || handlerContainsLoaned(maid.getAvailableBackpackInv(), refItem)
+            || matchesLoanedGear(maid.getMainHandItem(), refItem)
+            || matchesLoanedGear(maid.getOffhandItem(), refItem)
+            || handlerContainsLoaned(maid.getMaidBauble(), refItem)
+            || handlerContainsLoaned(maid.getTaskInv(), refItem)) {
+            return true;
+        }
+        return checkNearbyDrops && findNearestMatchingDrop(maid, refItem) != null;
+    }
+
+    private static boolean handlerContainsLoaned(@Nullable IItemHandler handler, ItemStack refItem) {
+        if (handler == null) return false;
+        for (int s = 0; s < handler.getSlots(); s++) {
+            ItemStack cur = handler.getStackInSlot(s);
+            if (!cur.isEmpty() && matchesLoanedGear(cur, refItem)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static boolean handlerContainsExact(@Nullable IItemHandler handler, ItemStack refItem) {
+        if (handler == null) return false;
+        for (int s = 0; s < handler.getSlots(); s++) {
+            ItemStack cur = handler.getStackInSlot(s);
+            if (!cur.isEmpty() && ItemStack.isSameItemSameComponents(cur, refItem)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static ItemStack extractMatchingFromHandler(@Nullable IItemHandler handler, ItemStack refItem) {
+        if (handler == null) return ItemStack.EMPTY;
+        for (int s = 0; s < handler.getSlots(); s++) {
+            ItemStack cur = handler.getStackInSlot(s);
+            if (!cur.isEmpty() && matchesLoanedGear(cur, refItem)) {
+                ItemStack pulled = handler.extractItem(s, 1, false);
+                if (!pulled.isEmpty()) {
+                    return pulled;
+                }
+            }
+        }
+        return ItemStack.EMPTY;
+    }
+
+    private static ItemStack extractMatchingFromHands(EntityMaid maid, ItemStack refItem) {
+        EquipmentSlot[] hands = {EquipmentSlot.MAINHAND, EquipmentSlot.OFFHAND};
+        for (EquipmentSlot handSlot : hands) {
+            ItemStack cur = maid.getItemBySlot(handSlot);
+            if (cur.isEmpty() || !matchesLoanedGear(cur, refItem)) continue;
+            if (cur.getCount() <= 1) {
+                ItemStack pulled = cur.copy();
+                maid.setItemSlot(handSlot, ItemStack.EMPTY);
+                return pulled;
+            }
+            ItemStack remain = cur.copy();
+            ItemStack pulled = remain.split(1);
+            maid.setItemSlot(handSlot, remain);
+            return pulled;
+        }
+        return ItemStack.EMPTY;
+    }
+
+    private static ItemStack extractMatchingFromNearbyDrops(EntityMaid maid, ItemStack refItem) {
+        ItemEntity bestDrop = findNearestMatchingDrop(maid, refItem);
+        if (bestDrop == null) return ItemStack.EMPTY;
+        ItemStack dropStack = bestDrop.getItem();
+        if (dropStack.isEmpty() || !matchesLoanedGear(dropStack, refItem)) return ItemStack.EMPTY;
+        if (dropStack.getCount() <= 1) {
+            ItemStack pulled = dropStack.copy();
+            bestDrop.discard();
+            return pulled;
+        }
+        ItemStack pulled = dropStack.split(1);
+        bestDrop.setItem(dropStack);
+        return pulled;
+    }
+
+    private static boolean matchesAnyStashedGear(HolderLookup.Provider reg, ListTag stashed, ItemStack stack) {
+        if (stashed == null || stashed.isEmpty() || stack.isEmpty()) return false;
+        for (int i = 0; i < stashed.size(); i++) {
+            ItemStack orig = ItemStack.parseOptional(reg, stashed.getCompound(i).getCompound("Item"));
+            if (!orig.isEmpty() && matchesLoanedGear(stack, orig)) {
+                return true;
+            }
+        }
+        return false;
     }
 
     private static Predicate<ItemStack> resolveAmmoMatcher(
@@ -617,7 +1465,7 @@ public final class CombatSupportService {
     /**
      * 撤回/取消支援时归还从军械库借出的装备与剩余弹药，并还原女仆原本暂存的工程工具/护甲。
      * - 即使 stationLevel / station 为空（如休息站已被破坏或维度不可达），也保证把 stashedOriginalGear 完整还原给女仆，绝不销毁物品；
-     * - 回收非弹药借出装备时会同时检查装备槽与女仆背包（兼容玩家手动替女仆脱装的场景）。
+     * - 回收非弹药借出装备时覆盖装备槽、隐藏背包、女仆背包、主副手、饰品/任务栏及女仆周围 6 格内掉落物。
      * @return 成功归还回军械库的物品件数
      */
     public static int returnGearAndRestore(
@@ -626,10 +1474,28 @@ public final class CombatSupportService {
         EntityMaid maid,
         MaidTerminalData data
     ) {
+        return returnGearAndRestoreDetailed(stationLevel, station, maid, data, false).returnedItems();
+    }
+
+    public static ReturnGearResult returnGearAndRestoreDetailed(
+        @Nullable ServerLevel stationLevel,
+        @Nullable MaidRestStationBlockEntity station,
+        EntityMaid maid,
+        MaidTerminalData data,
+        boolean suppressMissingWarn
+    ) {
+        recordReturnAttempt(maid);
         if (!data.hasLoanedArmoryGear() && !data.hasStashedOriginalGear()) {
-            data.setInCombatSupport(false);
-            maid.setAndSyncData(MaidBridgeExtension.TERMINAL_DATA_KEY, data);
-            return 0;
+            if (data.isInCombatSupport()) {
+                data.setInCombatSupport(false);
+                maid.setAndSyncData(MaidBridgeExtension.TERMINAL_DATA_KEY, data);
+            }
+            return ReturnGearResult.EMPTY;
+        }
+
+        // 停止正在进行的使用动作（如进食），防止归还/还原后 TLM completeUsingItem 回手逻辑覆盖刚还原的副手原装备
+        if (maid.isUsingItem()) {
+            maid.stopUsingItem();
         }
 
         HolderLookup.Provider reg = stationLevel != null ? stationLevel.registryAccess() : maid.level().registryAccess();
@@ -637,80 +1503,166 @@ public final class CombatSupportService {
             ? WirelessIORouter.resolveArmoryHandlers(stationLevel, station, station.getArmoryIoTag())
             : List.of();
         IItemHandler bp = maid.getAvailableBackpackInv();
+        ListTag stashed = data.getStashedOriginalGear();
 
         int returnedItems = 0;
         int missingLoaned = 0;
+        int keptOnMaidCount = 0;
+        boolean armoryUnavailable = (station != null && armoryHandlers.isEmpty());
+        List<String> missingDetails = new ArrayList<>();
         ListTag unreturnedLoans = new ListTag();
 
         // 1. 回收所有借出的军械库装备与剩余弹药（严格按完整组件匹配防洗装，仅当军械库可用时抽回入库）
         ListTag loaned = data.getLoanedArmoryGear();
         if (!armoryHandlers.isEmpty()) {
-            for (int i = 0; i < loaned.size(); i++) {
+            int n = loaned.size();
+            ItemStack[] recoveredNonAmmo = new ItemStack[n];
+            boolean[] isAmmoEntry = new boolean[n];
+            ItemStack[] parsedRefs = new ItemStack[n];
+            String[] parsedSlotKeys = new String[n];
+
+            // Pass 1：先按账本原装备槽直接认领，避免后续全容器扫描误拆其他已就位的借出装备
+            for (int i = 0; i < n; i++) {
                 CompoundTag entry = loaned.getCompound(i);
                 String slotKey = entry.getString("Slot");
                 ItemStack refItem = ItemStack.parseOptional(reg, entry.getCompound("Item"));
+                parsedSlotKeys[i] = slotKey;
+                parsedRefs[i] = refItem;
+                recoveredNonAmmo[i] = ItemStack.EMPTY;
                 if (refItem.isEmpty()) continue;
 
                 if (SLOT_KEYS[SLOT_AMMO].equals(slotKey)) {
-                    // 支持超过单组上限的借出总量记录（Count 字段优先，兼容旧存档的 refItem.getCount()）
-                    int toReturn = entry.contains("Count") ? Math.max(1, entry.getInt("Count")) : refItem.getCount();
-                    for (int pass = 0; pass < 2 && toReturn > 0; pass++) {
-                        boolean exact = (pass == 0);
-                        for (int s = 0; s < bp.getSlots() && toReturn > 0; s++) {
-                            ItemStack cur = bp.getStackInSlot(s);
-                            boolean matched = exact
-                                ? ItemStack.isSameItemSameComponents(cur, refItem)
-                                : ItemStack.isSameItem(cur, refItem);
-                            if (!cur.isEmpty() && matched) {
-                                ItemStack pulled = bp.extractItem(s, Math.min(toReturn, cur.getCount()), false);
-                                if (!pulled.isEmpty()) {
-                                    toReturn -= pulled.getCount();
-                                    ItemStack rem = putBackToHandlers(armoryHandlers, pulled);
-                                    returnedItems += (pulled.getCount() - rem.getCount());
-                                    if (!rem.isEmpty()) {
-                                        // 军械库满时放回女仆背包防止丢物品
-                                        ItemStack drop = ItemHandlerHelper.insertItemStacked(bp, rem, false);
-                                        if (!drop.isEmpty()) {
-                                            Containers.dropItemStack(maid.level(), maid.getX(), maid.getY() + 0.5, maid.getZ(), drop);
-                                        }
+                    isAmmoEntry[i] = true;
+                    continue;
+                }
+                EquipmentSlot eqSlot = parseEquipmentSlot(slotKey);
+                if (eqSlot == null) continue;
+                ItemStack worn = maid.getItemBySlot(eqSlot);
+                if (!worn.isEmpty() && matchesLoanedGear(worn, refItem)) {
+                    recoveredNonAmmo[i] = worn.copy();
+                    maid.setItemSlot(eqSlot, ItemStack.EMPTY);
+                }
+            }
+
+            // Pass 2：未在原槽位命中的非弹药借出装备，按 隐藏背包 → 背包 → 主副手 → 饰品/任务栏 → 周围 6 格掉落物 顺序兜底回收
+            for (int i = 0; i < n; i++) {
+                if (isAmmoEntry[i]) continue;
+                ItemStack refItem = parsedRefs[i];
+                if (refItem.isEmpty()) continue;
+                EquipmentSlot eqSlot = parseEquipmentSlot(parsedSlotKeys[i]);
+                if (eqSlot == null) continue;
+
+                ItemStack recovered = recoveredNonAmmo[i];
+                if (recovered.isEmpty()) {
+                    recovered = extractMatchingFromHandler(maid.getHideInv(), refItem);
+                }
+                if (recovered.isEmpty()) {
+                    recovered = extractMatchingFromHandler(bp, refItem);
+                }
+                if (recovered.isEmpty()) {
+                    recovered = extractMatchingFromHands(maid, refItem);
+                }
+                if (recovered.isEmpty()) {
+                    recovered = extractMatchingFromHandler(maid.getMaidBauble(), refItem);
+                }
+                if (recovered.isEmpty()) {
+                    recovered = extractMatchingFromHandler(maid.getTaskInv(), refItem);
+                }
+                if (recovered.isEmpty() && station != null) {
+                    recovered = extractMatchingFromNearbyDrops(maid, refItem);
+                }
+
+                if (!recovered.isEmpty()) {
+                    ItemStack rem = putBackToHandlers(armoryHandlers, recovered);
+                    returnedItems += (recovered.getCount() - rem.getCount());
+                    if (!rem.isEmpty()) {
+                        // 军械库已满放不下：退回女仆背包并保留账本记录，避免被静默清零
+                        ItemStack drop = ItemHandlerHelper.insertItemStacked(bp, rem, false);
+                        if (!drop.isEmpty()) {
+                            Containers.dropItemStack(maid.level(), maid.getX(), maid.getY() + 0.5, maid.getZ(), drop);
+                        }
+                        unreturnedLoans.add(loaned.getCompound(i).copy());
+                        keptOnMaidCount++;
+                    }
+                } else {
+                    missingLoaned++;
+                    missingDetails.add(parsedSlotKeys[i] + "=" + refItem.getHoverName().getString());
+                    unreturnedLoans.add(loaned.getCompound(i).copy());
+                }
+            }
+
+            // Pass 3：回收剩余弹药（先扫背包精确/同类，再兜底隐藏格与主副手，绝不误抽暂存原装备）
+            for (int i = 0; i < n; i++) {
+                if (!isAmmoEntry[i]) continue;
+                CompoundTag entry = loaned.getCompound(i);
+                ItemStack refItem = parsedRefs[i];
+                if (refItem.isEmpty()) continue;
+
+                int toReturn = entry.contains("Count") ? Math.max(1, entry.getInt("Count")) : refItem.getCount();
+                for (int pass = 0; pass < 2 && toReturn > 0; pass++) {
+                    boolean exact = (pass == 0);
+                    for (int s = 0; s < bp.getSlots() && toReturn > 0; s++) {
+                        ItemStack cur = bp.getStackInSlot(s);
+                        boolean matched = exact
+                            ? ItemStack.isSameItemSameComponents(cur, refItem)
+                            : ItemStack.isSameItem(cur, refItem);
+                        if (!cur.isEmpty() && matched) {
+                            ItemStack pulled = bp.extractItem(s, Math.min(toReturn, cur.getCount()), false);
+                            if (!pulled.isEmpty()) {
+                                toReturn -= pulled.getCount();
+                                ItemStack rem = putBackToHandlers(armoryHandlers, pulled);
+                                returnedItems += (pulled.getCount() - rem.getCount());
+                                if (!rem.isEmpty()) {
+                                    // 军械库满时放回女仆背包防止丢物品
+                                    ItemStack drop = ItemHandlerHelper.insertItemStacked(bp, rem, false);
+                                    if (!drop.isEmpty()) {
+                                        Containers.dropItemStack(maid.level(), maid.getX(), maid.getY() + 0.5, maid.getZ(), drop);
                                     }
                                 }
                             }
                         }
                     }
-                } else {
-                    EquipmentSlot eqSlot = parseEquipmentSlot(slotKey);
-                    if (eqSlot == null) continue;
-                    ItemStack recovered = ItemStack.EMPTY;
-                    ItemStack worn = maid.getItemBySlot(eqSlot);
-                    if (!worn.isEmpty() && matchesLoanedGear(worn, refItem)) {
-                        recovered = worn.copy();
-                        maid.setItemSlot(eqSlot, ItemStack.EMPTY);
-                    } else {
-                        // 兼容玩家手动帮女仆脱下放入背包的情况：再扫描背包按精确组件回收对应借出装备
-                        for (int s = 0; s < bp.getSlots(); s++) {
-                            ItemStack cur = bp.getStackInSlot(s);
-                            if (cur.isEmpty()) continue;
-                            if (matchesLoanedGear(cur, refItem)) {
-                                recovered = bp.extractItem(s, 1, false);
-                                break;
+                }
+                if (toReturn > 0 && maid.getHideInv() != null) {
+                    IItemHandler hideInv = maid.getHideInv();
+                    for (int s = 0; s < hideInv.getSlots() && toReturn > 0; s++) {
+                        ItemStack cur = hideInv.getStackInSlot(s);
+                        if (!cur.isEmpty() && ItemStack.isSameItemSameComponents(cur, refItem)) {
+                            ItemStack pulled = hideInv.extractItem(s, Math.min(toReturn, cur.getCount()), false);
+                            if (!pulled.isEmpty()) {
+                                toReturn -= pulled.getCount();
+                                ItemStack rem = putBackToHandlers(armoryHandlers, pulled);
+                                returnedItems += (pulled.getCount() - rem.getCount());
+                                if (!rem.isEmpty()) {
+                                    ItemStack drop = ItemHandlerHelper.insertItemStacked(bp, rem, false);
+                                    if (!drop.isEmpty()) {
+                                        Containers.dropItemStack(maid.level(), maid.getX(), maid.getY() + 0.5, maid.getZ(), drop);
+                                    }
+                                }
                             }
                         }
                     }
-                    if (!recovered.isEmpty()) {
-                        ItemStack rem = putBackToHandlers(armoryHandlers, recovered);
-                        returnedItems += (recovered.getCount() - rem.getCount());
+                }
+                if (toReturn > 0) {
+                    EquipmentSlot[] hands = {EquipmentSlot.MAINHAND, EquipmentSlot.OFFHAND};
+                    for (EquipmentSlot handSlot : hands) {
+                        if (toReturn <= 0) break;
+                        ItemStack cur = maid.getItemBySlot(handSlot);
+                        if (cur.isEmpty() || !ItemStack.isSameItemSameComponents(cur, refItem)) continue;
+                        if (matchesAnyStashedGear(reg, stashed, cur)) continue;
+                        int take = Math.min(toReturn, cur.getCount());
+                        ItemStack remain = cur.copy();
+                        ItemStack pulled = remain.split(take);
+                        maid.setItemSlot(handSlot, remain.isEmpty() ? ItemStack.EMPTY : remain);
+                        toReturn -= pulled.getCount();
+                        ItemStack rem = putBackToHandlers(armoryHandlers, pulled);
+                        returnedItems += (pulled.getCount() - rem.getCount());
                         if (!rem.isEmpty()) {
-                            // 军械库已满放不下：退回女仆背包并保留账本记录，避免被静默清零
                             ItemStack drop = ItemHandlerHelper.insertItemStacked(bp, rem, false);
                             if (!drop.isEmpty()) {
                                 Containers.dropItemStack(maid.level(), maid.getX(), maid.getY() + 0.5, maid.getZ(), drop);
                             }
-                            unreturnedLoans.add(entry.copy());
                         }
-                    } else {
-                        missingLoaned++;
-                        unreturnedLoans.add(entry.copy());
                     }
                 }
             }
@@ -718,18 +1670,18 @@ public final class CombatSupportService {
             // 休息站存在但军械库暂不可用时，保留未还账本记录（绝不静默免债）
             for (int i = 0; i < loaned.size(); i++) {
                 unreturnedLoans.add(loaned.getCompound(i).copy());
+                keptOnMaidCount++;
             }
         }
 
-        if (missingLoaned > 0) {
-            com.lingsan1225.maiddispatch.BiocomputerMaidBridge.LOGGER.warn(
-                "[MaidDispatchHub] CombatSupport returnGearAndRestore: {} loaned gear item(s) not found on maid {} (kept in ledger).",
-                missingLoaned, maid.getDisplayName().getString()
+        if (missingLoaned > 0 && !suppressMissingWarn) {
+            BiocomputerMaidBridge.LOGGER.warn(
+                "[MaidDispatchHub] CombatSupport returnGearAndRestore: {} loaned gear item(s) not found on maid {} [{}] (kept in ledger).",
+                missingLoaned, maid.getDisplayName().getString(), String.join(", ", missingDetails)
             );
         }
 
         // 2. 还原女仆出发前暂存的原有工程工具/装备（无论军械库是否可达，原装备必须完整归还）
-        ListTag stashed = data.getStashedOriginalGear();
         for (int i = 0; i < stashed.size(); i++) {
             CompoundTag entry = stashed.getCompound(i);
             EquipmentSlot eqSlot = parseEquipmentSlot(entry.getString("Slot"));
@@ -746,6 +1698,14 @@ public final class CombatSupportService {
                 if (!drop.isEmpty()) {
                     Containers.dropItemStack(maid.level(), maid.getX(), maid.getY() + 0.5, maid.getZ(), drop);
                 }
+            } else if (MaidRestStationBlockEntity.isEdibleFood(current)
+                && ItemHandlerHelper.insertItemStacked(bp, current.copy(), true).isEmpty()) {
+                // 占槽物只是可安全收进背包的食物时，先收纳食物再把原工程工具放回原槽位
+                ItemStack remFood = insertIntoBackpackPreferFoodSlot(station, bp, current.copy());
+                maid.setItemSlot(eqSlot, orig);
+                if (!remFood.isEmpty()) {
+                    Containers.dropItemStack(maid.level(), maid.getX(), maid.getY() + 0.5, maid.getZ(), remFood);
+                }
             } else {
                 ItemStack drop = ItemHandlerHelper.insertItemStacked(bp, orig, false);
                 if (!drop.isEmpty()) {
@@ -758,12 +1718,18 @@ public final class CombatSupportService {
         data.setStashedOriginalGear(new ListTag());
         data.setInCombatSupport(false);
         maid.setAndSyncData(MaidBridgeExtension.TERMINAL_DATA_KEY, data);
-        return returnedItems;
+        return new ReturnGearResult(
+            returnedItems,
+            missingLoaned,
+            keptOnMaidCount,
+            armoryUnavailable,
+            List.copyOf(missingDetails)
+        );
     }
 
     /**
-     * 女仆战死兜底回收：在实体移除前先尽量归还军械库借装，并 100% 把暂存的原工程工具还原到女仆装备槽/背包或死亡点掉落，
-     * 绝不让原工程工具随任务 NBT 永久蒸发；随后清空账本防止二次结算。
+     * 女仆战死兜底回收：在实体移除前先尽量对账并归还军械库借装，100% 把暂存的原工程工具还原到女仆装备槽/背包或死亡点掉落，
+     * 绝不让原工程工具随任务 NBT 永久蒸发；确认遗失条目记入审计日志后清空残留借出账本防止二次结算。
      */
     public static void onMaidDeathRecoverGear(ServerLevel deathLevel, EntityMaid maid, MaidTerminalData data) {
         if (!data.hasLoanedArmoryGear() && !data.hasStashedOriginalGear()) return;
@@ -771,7 +1737,16 @@ public final class CombatSupportService {
         MaidRestStationBlockEntity station = StationWarpHelper.resolveStation(
             deathLevel.getServer(), data.getStationDimension(), data.getStationPos(), true
         );
-        returnGearAndRestore(station != null ? stationLevel : deathLevel, station, maid, data);
+        ServerLevel effectiveLevel = (station != null && stationLevel != null) ? stationLevel : deathLevel;
+        SelfHealResult heal = selfHealResidualArmoryLedger(effectiveLevel, station, maid, data, LOSS_REASON_MAID_DEATH);
+        if (station != null && (heal.returnedItems() > 0 || heal.lostReleasedCount() > 0)) {
+            station.recordAutoHealedArmoryNotice(
+                maid.getUUID(),
+                maid.getDisplayName().getString(),
+                heal.returnedItems(),
+                heal.lostDetails()
+            );
+        }
         // 死亡结算后清空残留账本，避免后续 rescanSeats 或复活时二次触发
         if (data.hasLoanedArmoryGear() || data.hasStashedOriginalGear()) {
             data.setLoanedArmoryGear(new ListTag());

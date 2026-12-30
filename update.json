@@ -1,0 +1,11 @@
+{
+  "homepage": "https://www.curseforge.com/minecraft/mc-mods/maid-dispatch-hub",
+  "1.21.1": {
+    "2.1.1": "修复 FakePlayer 事件隔离",
+    "2.1.2": "修复跨维度满包卸货与女仆背包/支援模式问题，并新增内置版本更新提示"
+  },
+  "promos": {
+    "1.21.1-latest": "2.1.2",
+    "1.21.1-recommended": "2.1.2"
+  }
+}

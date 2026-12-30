@@ -1,16 +1,19 @@
 package com.lingsan1225.maiddispatch.maid.jobs;
 
 import com.lingsan1225.maiddispatch.block.MaidRestStationBlockEntity;
+import com.lingsan1225.maiddispatch.data.MaidTerminalData;
 import com.lingsan1225.maiddispatch.data.StationTaskOrder;
 import com.lingsan1225.maiddispatch.item.FactoryContractCardItem;
 import com.lingsan1225.maiddispatch.item.FactoryContractCardItem.ContractSpec;
 import com.lingsan1225.maiddispatch.item.FactoryContractCardItem.PortBinding;
 import com.lingsan1225.maiddispatch.item.FactoryContractCardItem.PortItemEntry;
+import com.lingsan1225.maiddispatch.maid.MaidBridgeExtension;
 import com.lingsan1225.maiddispatch.maid.WirelessIORouter;
 import com.github.tartaricacid.touhoulittlemaid.entity.passive.EntityMaid;
 import net.minecraft.core.BlockPos;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.ListTag;
+import net.minecraft.nbt.StringTag;
 import net.minecraft.nbt.Tag;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.level.ServerLevel;
@@ -107,7 +110,9 @@ public final class FactoryProduceJob {
         ServerLevel level,
         EntityMaid maid,
         MaidRestStationBlockEntity station,
+        @Nullable MaidTerminalData data,
         StationTaskOrder order,
+        String orderToken,
         LumberjackJob.Navigator nav
     ) {
         if (cooldownTicks > 0) {
@@ -118,8 +123,15 @@ public final class FactoryProduceJob {
 
         if (!initialized) {
             initialized = true;
-            if (!initializeLineOrders(level, stationLevel, station, maid, order)) {
-                return StepResult.FAILED;
+            boolean restored = tryRestoreFactoryLedger(stationLevel, data, orderToken);
+            if (!restored) {
+                if (!initializeLineOrders(level, stationLevel, station, maid, order)) {
+                    return StepResult.FAILED;
+                }
+                persistFactoryLedger(stationLevel, maid, data, orderToken);
+            } else if (cooldownTicks > 0) {
+                cooldownTicks--;
+                return StepResult.CONTINUE;
             }
         }
 
@@ -134,7 +146,7 @@ public final class FactoryProduceJob {
         pollTickCounter++;
         boolean shouldPollOutputs = (pollTickCounter % 10 == 0) || !hasPendingFeed(cur);
         if (shouldPollOutputs && !cur.spec.outputPorts().isEmpty()) {
-            StepResult collectStep = tryPollOneOutputPort(level, stationLevel, station, maid, cur, nav);
+            StepResult collectStep = tryPollOneOutputPort(level, stationLevel, station, maid, data, orderToken, cur, nav);
             if (collectStep == StepResult.CONTINUE) {
                 return StepResult.CONTINUE;
             }
@@ -143,15 +155,18 @@ public final class FactoryProduceJob {
                 currentLineIdx++;
                 noProgressTicks = 0;
                 if (currentLineIdx >= lineOrders.size()) {
+                    persistFactoryLedger(stationLevel, maid, data, orderToken);
                     reportAllDone(level, station, order, false);
                     return StepResult.DONE;
                 }
                 cooldownTicks = 4;
+                persistFactoryLedger(stationLevel, maid, data, orderToken);
                 return StepResult.CONTINUE;
             }
         }
 
         // 2. 向各输入口（A/B/C...）按配比投料（可复用件仅保底 1 份，普通原料按容器空间分批续投）
+        boolean feedStateDirty = false;
         for (PendingFeedItem feed : cur.feedQueue) {
             if (feed.remainingToFeed <= 0) continue;
             if (!stationLevel.isLoaded(feed.portPos)) continue;
@@ -163,9 +178,13 @@ public final class FactoryProduceJob {
                 int alreadyInPort = countMatchingInHandler(inHandler, feed.template);
                 if (alreadyInPort >= feed.remainingToFeed) {
                     feed.remainingToFeed = 0;
+                    feedStateDirty = true;
                     continue;
                 }
-                feed.remainingToFeed -= alreadyInPort;
+                if (alreadyInPort > 0) {
+                    feed.remainingToFeed -= alreadyInPort;
+                    feedStateDirty = true;
+                }
             }
 
             // 试算容器当前能否容纳至少 1 个，避免箱子暂满时死卡
@@ -177,6 +196,9 @@ public final class FactoryProduceJob {
             }
 
             if (level == stationLevel && !nav.walkTo(feed.portPos, 3.8)) {
+                if (feedStateDirty) {
+                    persistFactoryLedger(stationLevel, maid, data, orderToken);
+                }
                 return StepResult.CONTINUE;
             }
 
@@ -187,6 +209,7 @@ public final class FactoryProduceJob {
                 // 仓库中该原料已经不够，标记跳过不再死等
                 skippedSummaries.add("[" + feed.portCode + "] 缺少原料 " + feed.template.getHoverName().getString() + " ×" + feed.remainingToFeed);
                 feed.remainingToFeed = 0;
+                feedStateDirty = true;
                 continue;
             }
 
@@ -198,11 +221,15 @@ public final class FactoryProduceJob {
             if (actuallyFed > 0) {
                 feed.remainingToFeed = Math.max(0, feed.remainingToFeed - actuallyFed);
                 noProgressTicks = 0; // 有投料进展，刷新看门狗！
+                cooldownTicks = 4;
+                persistFactoryLedger(stationLevel, maid, data, orderToken);
                 maid.swing(InteractionHand.MAIN_HAND);
                 stationLevel.playSound(null, feed.portPos, SoundEvents.ITEM_FRAME_ADD_ITEM, SoundSource.BLOCKS, 0.7f, 1.1f);
-                cooldownTicks = 4;
                 return StepResult.CONTINUE;
             }
+        }
+        if (feedStateDirty) {
+            persistFactoryLedger(stationLevel, maid, data, orderToken);
         }
 
         // 3. 看门狗递增（连续 5 分钟完全无投料且无任何收货才判超时）
@@ -212,6 +239,7 @@ public final class FactoryProduceJob {
                 + " 等待产出超时（已收 " + cur.collectedTarget + "/" + cur.targetCount + "）");
             currentLineIdx++;
             noProgressTicks = 0;
+            persistFactoryLedger(stationLevel, maid, data, orderToken);
             if (currentLineIdx >= lineOrders.size()) {
                 reportAllDone(level, station, order, true);
                 return doneSummaries.isEmpty() && cur.collectedTarget <= 0 ? StepResult.FAILED : StepResult.DONE;
@@ -228,6 +256,8 @@ public final class FactoryProduceJob {
         ServerLevel stationLevel,
         MaidRestStationBlockEntity station,
         EntityMaid maid,
+        @Nullable MaidTerminalData data,
+        String orderToken,
         ActiveLineOrder cur,
         LumberjackJob.Navigator nav
     ) {
@@ -235,6 +265,7 @@ public final class FactoryProduceJob {
         if (outputs.isEmpty()) return StepResult.DONE;
 
         int n = outputs.size();
+        boolean cursorDirty = false;
         for (int step = 0; step < n; step++) {
             int idx = (cur.outputPollCursor + step) % n;
             PortBinding port = outputs.get(idx);
@@ -247,6 +278,9 @@ public final class FactoryProduceJob {
             }
 
             if (level == stationLevel && !nav.walkTo(port.pos(), 3.8)) {
+                if (cursorDirty) {
+                    persistFactoryLedger(stationLevel, maid, data, orderToken);
+                }
                 return StepResult.CONTINUE;
             }
 
@@ -279,16 +313,210 @@ public final class FactoryProduceJob {
                 CraftingBridgeService.deliverWorkshopProduct(stationLevel, station, maid, extracted);
             }
 
-            cur.outputPollCursor = (idx + 1) % n;
+            int nextCursor = (idx + 1) % n;
+            if (cur.outputPollCursor != nextCursor) {
+                cur.outputPollCursor = nextCursor;
+                cursorDirty = true;
+            }
             if (collectedAny) {
                 noProgressTicks = 0; // 收到成品，立即刷新看门狗！
+                cooldownTicks = 4;
+                persistFactoryLedger(stationLevel, maid, data, orderToken);
                 maid.swing(InteractionHand.MAIN_HAND);
                 stationLevel.playSound(null, port.pos(), SoundEvents.ITEM_PICKUP, SoundSource.BLOCKS, 0.7f, 1.15f);
-                cooldownTicks = 4;
                 return StepResult.CONTINUE;
             }
         }
+        if (cursorDirty) {
+            persistFactoryLedger(stationLevel, maid, data, orderToken);
+        }
         return StepResult.DONE;
+    }
+
+    private void persistFactoryLedger(
+        ServerLevel stationLevel,
+        EntityMaid maid,
+        @Nullable MaidTerminalData data,
+        String orderToken
+    ) {
+        if (data == null || orderToken == null || orderToken.isEmpty()) return;
+        CompoundTag root = new CompoundTag();
+        var reg = stationLevel.registryAccess();
+
+        root.putInt("CurrentLineIdx", currentLineIdx);
+        root.putInt("PollTickCounter", pollTickCounter);
+        root.putInt("NoProgressTicks", noProgressTicks);
+        root.putInt("CooldownTicks", cooldownTicks);
+
+        ListTag doneTag = new ListTag();
+        for (String s : doneSummaries) {
+            if (s != null) {
+                doneTag.add(StringTag.valueOf(s));
+            }
+        }
+        root.put("DoneSummaries", doneTag);
+
+        ListTag skippedTag = new ListTag();
+        for (String s : skippedSummaries) {
+            if (s != null) {
+                skippedTag.add(StringTag.valueOf(s));
+            }
+        }
+        root.put("SkippedSummaries", skippedTag);
+
+        ListTag linesTag = new ListTag();
+        for (ActiveLineOrder line : lineOrders) {
+            CompoundTag row = new CompoundTag();
+            row.put("TargetOutput", line.targetOutput.copyWithCount(1).saveOptional(reg));
+            row.putInt("TargetCount", line.targetCount);
+            row.putInt("Batches", line.batches);
+            row.putInt("CollectedTarget", line.collectedTarget);
+
+            CompoundTag byproductsTag = new CompoundTag();
+            line.collectedByproducts.forEach((k, v) -> {
+                if (k != null && v != null && v > 0) {
+                    byproductsTag.putInt(k, v);
+                }
+            });
+            row.put("CollectedByproducts", byproductsTag);
+
+            row.putInt("OutputPollCursor", line.outputPollCursor);
+            row.put("Spec", FactoryContractCardItem.toRootTag(line.spec, reg));
+
+            ListTag feedsTag = new ListTag();
+            for (PendingFeedItem feed : line.feedQueue) {
+                CompoundTag fTag = new CompoundTag();
+                fTag.putString("PortCode", feed.portCode == null ? "" : feed.portCode);
+                fTag.putLong("PortPos", feed.portPos.asLong());
+                fTag.put("Template", feed.template.copyWithCount(1).saveOptional(reg));
+                fTag.putBoolean("Reusable", feed.reusable);
+                fTag.putInt("Remaining", Math.max(0, feed.remainingToFeed));
+                feedsTag.add(fTag);
+            }
+            row.put("Feeds", feedsTag);
+
+            linesTag.add(row);
+        }
+        root.put("Lines", linesTag);
+
+        data.saveFactoryLedger(orderToken, root);
+        if (MaidBridgeExtension.TERMINAL_DATA_KEY != null) {
+            maid.setAndSyncData(MaidBridgeExtension.TERMINAL_DATA_KEY, data);
+        }
+    }
+
+    private boolean tryRestoreFactoryLedger(
+        ServerLevel stationLevel,
+        @Nullable MaidTerminalData data,
+        String orderToken
+    ) {
+        if (data == null || orderToken == null || orderToken.isEmpty()) return false;
+        if (!data.hasFactoryLedger() || !orderToken.equals(data.getFactoryLedgerToken())) return false;
+
+        CompoundTag root = data.getFactoryLedgerTag();
+        if (!root.contains("Lines", Tag.TAG_LIST)) return false;
+        if (root.get("Lines") instanceof ListTag rawLines
+            && !rawLines.isEmpty()
+            && rawLines.getElementType() != Tag.TAG_COMPOUND) {
+            return false;
+        }
+
+        var reg = stationLevel.registryAccess();
+        ListTag linesTag = root.getList("Lines", Tag.TAG_COMPOUND);
+        List<ActiveLineOrder> restoredLines = new ArrayList<>(linesTag.size());
+
+        for (int i = 0; i < linesTag.size(); i++) {
+            CompoundTag row = linesTag.getCompound(i);
+            if (!row.contains("TargetOutput", Tag.TAG_COMPOUND) || !row.contains("Spec", Tag.TAG_COMPOUND)) {
+                return false;
+            }
+            ItemStack targetOutput = ItemStack.parseOptional(reg, row.getCompound("TargetOutput"));
+            if (targetOutput.isEmpty()) {
+                return false;
+            }
+            int targetCount = row.getInt("TargetCount");
+            if (targetCount <= 0) {
+                return false;
+            }
+            int batches = Math.max(1, row.getInt("Batches"));
+            ContractSpec spec = FactoryContractCardItem.readSpecFromRoot(row.getCompound("Spec"), reg);
+            if (!spec.hasMultiPortContract()) {
+                return false;
+            }
+
+            if (!row.contains("Feeds", Tag.TAG_LIST)) {
+                return false;
+            }
+            if (row.get("Feeds") instanceof ListTag rawFeeds
+                && !rawFeeds.isEmpty()
+                && rawFeeds.getElementType() != Tag.TAG_COMPOUND) {
+                return false;
+            }
+
+            ActiveLineOrder line = new ActiveLineOrder(targetOutput.copyWithCount(1), targetCount, spec, batches);
+            line.collectedTarget = Math.max(0, row.getInt("CollectedTarget"));
+
+            if (row.contains("CollectedByproducts", Tag.TAG_COMPOUND)) {
+                CompoundTag byproductsTag = row.getCompound("CollectedByproducts");
+                for (String key : byproductsTag.getAllKeys()) {
+                    int cnt = byproductsTag.getInt(key);
+                    if (cnt > 0) {
+                        line.collectedByproducts.put(key, cnt);
+                    }
+                }
+            }
+
+            int outputPortCount = spec.outputPorts().size();
+            int rawCursor = Math.max(0, row.getInt("OutputPollCursor"));
+            line.outputPollCursor = outputPortCount > 0 ? (rawCursor % outputPortCount) : 0;
+
+            ListTag feedsTag = row.getList("Feeds", Tag.TAG_COMPOUND);
+            for (int f = 0; f < feedsTag.size(); f++) {
+                CompoundTag fTag = feedsTag.getCompound(f);
+                if (!fTag.contains("PortPos", Tag.TAG_LONG) || !fTag.contains("Template", Tag.TAG_COMPOUND)) {
+                    return false;
+                }
+                ItemStack template = ItemStack.parseOptional(reg, fTag.getCompound("Template"));
+                if (template.isEmpty()) {
+                    return false;
+                }
+                String portCode = fTag.getString("PortCode");
+                BlockPos portPos = BlockPos.of(fTag.getLong("PortPos")).immutable();
+                boolean reusable = fTag.getBoolean("Reusable");
+                int remaining = Math.max(0, fTag.getInt("Remaining"));
+                line.feedQueue.add(new PendingFeedItem(portCode, portPos, template.copyWithCount(1), reusable, remaining));
+            }
+            restoredLines.add(line);
+        }
+
+        List<String> restoredDone = new ArrayList<>();
+        if (root.contains("DoneSummaries", Tag.TAG_LIST)) {
+            ListTag doneTag = root.getList("DoneSummaries", Tag.TAG_STRING);
+            for (int i = 0; i < doneTag.size(); i++) {
+                restoredDone.add(doneTag.getString(i));
+            }
+        }
+
+        List<String> restoredSkipped = new ArrayList<>();
+        if (root.contains("SkippedSummaries", Tag.TAG_LIST)) {
+            ListTag skippedTag = root.getList("SkippedSummaries", Tag.TAG_STRING);
+            for (int i = 0; i < skippedTag.size(); i++) {
+                restoredSkipped.add(skippedTag.getString(i));
+            }
+        }
+
+        lineOrders.clear();
+        lineOrders.addAll(restoredLines);
+        doneSummaries.clear();
+        doneSummaries.addAll(restoredDone);
+        skippedSummaries.clear();
+        skippedSummaries.addAll(restoredSkipped);
+
+        currentLineIdx = Math.max(0, Math.min(lineOrders.size(), root.getInt("CurrentLineIdx")));
+        pollTickCounter = Math.max(0, root.getInt("PollTickCounter"));
+        noProgressTicks = Math.max(0, root.getInt("NoProgressTicks"));
+        cooldownTicks = Math.max(0, root.getInt("CooldownTicks"));
+        return true;
     }
 
     private boolean initializeLineOrders(

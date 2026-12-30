@@ -4,6 +4,7 @@ import com.lingsan1225.maiddispatch.block.CreativeWorkboxBlockEntity;
 import com.lingsan1225.maiddispatch.block.MaidRestStationBlockEntity;
 import com.lingsan1225.maiddispatch.compat.create.CreateCompat;
 import com.lingsan1225.maiddispatch.compat.sophisticated.SophisticatedCompat;
+import com.lingsan1225.maiddispatch.compat.sophisticated.SophisticatedStorageCompat;
 import com.lingsan1225.maiddispatch.maid.jobs.HiddenJobSupport;
 import com.github.tartaricacid.touhoulittlemaid.entity.passive.EntityMaid;
 import com.github.tartaricacid.touhoulittlemaid.item.ItemWirelessIO;
@@ -1070,6 +1071,9 @@ public final class WirelessIORouter {
      */
     public static boolean hasDepositableItem(ServerLevel level, MaidRestStationBlockEntity station, EntityMaid maid, @Nullable String requestedTag) {
         level = resolveStationLevel(level, station);
+        if (CombatSupportService.hasArmoryProtectedState(maid)) {
+            return computeHasDepositableItem(level, station, maid, requestedTag);
+        }
         long now = level.getGameTime();
         String depKey = level.dimension().location() + "@" + station.getBlockPos().asLong() + "|" + maid.getUUID() + "|" + normalizeTag(requestedTag);
         DepositableCache cached = DEPOSITABLE_CACHE.get(depKey);
@@ -1097,6 +1101,7 @@ public final class WirelessIORouter {
         for (int slot = 0; slot < bpSlots; slot++) {
             if (station.isSlotProtected(slot)) continue;
             ItemStack st = backpack.getStackInSlot(slot);
+            if (CombatSupportService.isArmoryProtectedStack(maid, st)) continue;
             if (canDepositSlotItem(level, station, ctx, boundedPublicTargets, st, slot)) {
                 return true;
             }
@@ -1105,6 +1110,7 @@ public final class WirelessIORouter {
             int idx = 36 + h;
             if (station.isSlotProtected(idx)) continue;
             ItemStack st = hands.getStackInSlot(h);
+            if (CombatSupportService.isArmoryProtectedStack(maid, st)) continue;
             if (canDepositSlotItem(level, station, ctx, boundedPublicTargets, st, idx)) {
                 return true;
             }
@@ -1152,16 +1158,20 @@ public final class WirelessIORouter {
 
     /**
      * 安全获取方块物品栏能力：优先 null（无方向限制），未命中时按六方向兜底，
-     * 确保精妙存储箱子/木桶、机械动力保险库与各类仅对特定面暴露能力的容器均能正常存取。
+     * 确保精妙存储箱子/木桶/限类桶、机械动力保险库与各类仅对特定面暴露能力的容器均能正常存取。
      */
     @Nullable
     public static IItemHandler getBlockItemHandler(ServerLevel level, @Nullable BlockPos pos) {
         if (pos == null || !level.isLoaded(pos)) return null;
         IItemHandler direct = level.getCapability(Capabilities.ItemHandler.BLOCK, pos, null);
-        if (direct != null) return direct;
+        if (direct != null) {
+            return SophisticatedStorageCompat.wrapItemHandler(level.getBlockEntity(pos), direct);
+        }
         for (Direction dir : Direction.values()) {
             IItemHandler sided = level.getCapability(Capabilities.ItemHandler.BLOCK, pos, dir);
-            if (sided != null) return sided;
+            if (sided != null) {
+                return SophisticatedStorageCompat.wrapItemHandler(level.getBlockEntity(pos), sided);
+            }
         }
         return null;
     }
@@ -1240,11 +1250,11 @@ public final class WirelessIORouter {
             int totalMoved = 0;
             if (!ctx.toolboxIos().isEmpty() || !ctx.armoryIos().isEmpty()) {
                 totalMoved += depositSlotsToStandardContainersOnly(
-                    level, station, backpack, 0, Math.min(36, backpack.getSlots()), ctx, extraItemFilter, maxTotalCount, totalMoved
+                    level, station, maid, backpack, 0, Math.min(36, backpack.getSlots()), ctx, extraItemFilter, maxTotalCount, totalMoved
                 );
                 if (maxTotalCount <= 0 || totalMoved < maxTotalCount) {
                     totalMoved += depositSlotsToStandardContainersOnly(
-                        level, station, hands, 36, Math.min(2, hands.getSlots()), ctx, extraItemFilter, maxTotalCount, totalMoved
+                        level, station, maid, hands, 36, Math.min(2, hands.getSlots()), ctx, extraItemFilter, maxTotalCount, totalMoved
                     );
                 }
             }
@@ -1256,11 +1266,11 @@ public final class WirelessIORouter {
             }
             if ((maxTotalCount <= 0 || totalMoved < maxTotalCount) && !ctx.publicTargets().isEmpty()) {
                 totalMoved += depositSlotsIntoPublicStorage(
-                    level, station, backpack, 0, Math.min(36, backpack.getSlots()), ctx.publicTargets(), extraItemFilter, maxTotalCount, totalMoved
+                    level, station, maid, backpack, 0, Math.min(36, backpack.getSlots()), ctx.publicTargets(), extraItemFilter, maxTotalCount, totalMoved
                 );
                 if (maxTotalCount <= 0 || totalMoved < maxTotalCount) {
                     totalMoved += depositSlotsIntoPublicStorage(
-                        level, station, hands, 36, Math.min(2, hands.getSlots()), ctx.publicTargets(), extraItemFilter, maxTotalCount, totalMoved
+                        level, station, maid, hands, 36, Math.min(2, hands.getSlots()), ctx.publicTargets(), extraItemFilter, maxTotalCount, totalMoved
                     );
                 }
             }
@@ -1269,11 +1279,11 @@ public final class WirelessIORouter {
 
         // 纯世界容器链（空标签或显式标准标签）：逐件沿目标链投递，前容器满自动顺延下一个同级容器再进下一优先级
         int totalMoved = depositSlotsByRouteContext(
-            level, station, backpack, 0, Math.min(36, backpack.getSlots()), ctx, extraItemFilter, maxTotalCount, 0
+            level, station, maid, backpack, 0, Math.min(36, backpack.getSlots()), ctx, extraItemFilter, maxTotalCount, 0
         );
         if (maxTotalCount <= 0 || totalMoved < maxTotalCount) {
             totalMoved += depositSlotsByRouteContext(
-                level, station, hands, 36, Math.min(2, hands.getSlots()), ctx, extraItemFilter, maxTotalCount, totalMoved
+                level, station, maid, hands, 36, Math.min(2, hands.getSlots()), ctx, extraItemFilter, maxTotalCount, totalMoved
             );
         }
         return totalMoved;
@@ -1282,6 +1292,7 @@ public final class WirelessIORouter {
     private static int depositSlotsToStandardContainersOnly(
         ServerLevel level,
         MaidRestStationBlockEntity station,
+        EntityMaid maid,
         IItemHandler source,
         int matrixBaseOffset,
         int slotCount,
@@ -1297,6 +1308,7 @@ public final class WirelessIORouter {
             if (station.isSlotProtected(matrixIdx)) continue;
             ItemStack inSlot = source.getStackInSlot(slot);
             if (inSlot.isEmpty()) continue;
+            if (CombatSupportService.isArmoryProtectedStack(maid, inSlot)) continue;
             if (extraItemFilter != null && !extraItemFilter.test(inSlot)) continue;
             if (extraItemFilter == null && !passesStationDepositSafetyFilter(level, station, inSlot)) continue;
 
@@ -1316,6 +1328,7 @@ public final class WirelessIORouter {
     private static int depositSlotsByRouteContext(
         ServerLevel level,
         MaidRestStationBlockEntity station,
+        EntityMaid maid,
         IItemHandler source,
         int matrixBaseOffset,
         int slotCount,
@@ -1331,6 +1344,7 @@ public final class WirelessIORouter {
             if (station.isSlotProtected(matrixIdx)) continue;
             ItemStack inSlot = source.getStackInSlot(slot);
             if (inSlot.isEmpty()) continue;
+            if (CombatSupportService.isArmoryProtectedStack(maid, inSlot)) continue;
             if (extraItemFilter != null && !extraItemFilter.test(inSlot)) continue;
             if (extraItemFilter == null && !passesStationDepositSafetyFilter(level, station, inSlot)) continue;
 
@@ -1393,11 +1407,11 @@ public final class WirelessIORouter {
             }
             List<MatchedIO> worldSegment = targets.subList(segStart, i);
             totalMoved += depositSlotsIntoWorldIOs(
-                level, station, backpack, 0, Math.min(36, backpack.getSlots()), worldSegment, extraItemFilter, maxTotalCount, totalMoved
+                level, station, maid, backpack, 0, Math.min(36, backpack.getSlots()), worldSegment, extraItemFilter, maxTotalCount, totalMoved
             );
             if (maxTotalCount <= 0 || totalMoved < maxTotalCount) {
                 totalMoved += depositSlotsIntoWorldIOs(
-                    level, station, hands, 36, Math.min(2, hands.getSlots()), worldSegment, extraItemFilter, maxTotalCount, totalMoved
+                    level, station, maid, hands, 36, Math.min(2, hands.getSlots()), worldSegment, extraItemFilter, maxTotalCount, totalMoved
                 );
             }
         }
@@ -1407,6 +1421,7 @@ public final class WirelessIORouter {
     private static int depositSlotsIntoWorldIOs(
         ServerLevel level,
         MaidRestStationBlockEntity station,
+        EntityMaid maid,
         IItemHandler source,
         int matrixBaseOffset,
         int slotCount,
@@ -1422,6 +1437,7 @@ public final class WirelessIORouter {
             if (station.isSlotProtected(matrixIdx)) continue;
             ItemStack inSlot = source.getStackInSlot(slot);
             if (inSlot.isEmpty()) continue;
+            if (CombatSupportService.isArmoryProtectedStack(maid, inSlot)) continue;
             if (extraItemFilter != null && !extraItemFilter.test(inSlot)) continue;
             if (extraItemFilter == null && !passesStationDepositSafetyFilter(level, station, inSlot)) continue;
 
@@ -1546,11 +1562,11 @@ public final class WirelessIORouter {
         IItemHandler backpack = maid.getAvailableBackpackInv();
         IItemHandler hands = maid.getHandsInvWrapper();
         int totalMoved = depositSlotsIntoPublicStorage(
-            level, station, backpack, 0, Math.min(36, backpack.getSlots()), publicTargets, extraItemFilter, maxTotalCount, 0
+            level, station, maid, backpack, 0, Math.min(36, backpack.getSlots()), publicTargets, extraItemFilter, maxTotalCount, 0
         );
         if (maxTotalCount <= 0 || totalMoved < maxTotalCount) {
             totalMoved += depositSlotsIntoPublicStorage(
-                level, station, hands, 36, Math.min(2, hands.getSlots()), publicTargets, extraItemFilter, maxTotalCount, totalMoved
+                level, station, maid, hands, 36, Math.min(2, hands.getSlots()), publicTargets, extraItemFilter, maxTotalCount, totalMoved
             );
         }
         return totalMoved;
@@ -1628,6 +1644,7 @@ public final class WirelessIORouter {
     private static int depositSlotsIntoPublicStorage(
         ServerLevel level,
         MaidRestStationBlockEntity station,
+        EntityMaid maid,
         IItemHandler source,
         int matrixBaseOffset,
         int slotCount,
@@ -1644,6 +1661,7 @@ public final class WirelessIORouter {
 
             ItemStack inSlot = source.getStackInSlot(slot);
             if (inSlot.isEmpty()) continue;
+            if (CombatSupportService.isArmoryProtectedStack(maid, inSlot)) continue;
             if (extraItemFilter != null && !extraItemFilter.test(inSlot)) continue;
             if (extraItemFilter == null && !passesStationDepositSafetyFilter(level, station, inSlot)) continue;
             boolean nonNestable = isItemNonNestable(inSlot);

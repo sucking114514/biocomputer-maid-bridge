@@ -38,9 +38,11 @@ public class MaidTerminalData {
     private boolean hadMainHandToolAtStart;
 
     // Phase 5：女仆支援（武装空降）与军械库借还持久化字段
+    private static final int MAX_LOST_ARMORY_AUDIT_ENTRIES = 64;
     private boolean inCombatSupport;
     private ListTag loanedArmoryGear = new ListTag();
     private ListTag stashedOriginalGear = new ListTag();
+    private ListTag lostArmoryGear = new ListTag();
 
     // T6 区块采矿进度持久化（重进游戏后从原 resolvedStartY 与 spiralStep 无缝续挖，绝不再往下多切 1 格）
     private String miningProgressKey = "";
@@ -53,6 +55,10 @@ public class MaidTerminalData {
     // G-D 智能烧炼持久化账本（按订单稳定标识记录目标/已投/已收与炉子输出基线，重载/重入不重复投料）
     private String smeltLedgerToken = "";
     private CompoundTag smeltLedgerTag = new CompoundTag();
+
+    // 工厂制造持久化账本（按订单稳定标识记录产线/投料剩余/收货进度，Brain 重建/重载不重复投料）
+    private String factoryLedgerToken = "";
+    private CompoundTag factoryLedgerTag = new CompoundTag();
 
     // 有跃迁升级时中途满包卸货的原地返程坐标（瞬移回站卸完货后再瞬移回原位）
     @Nullable
@@ -88,8 +94,10 @@ public class MaidTerminalData {
         this.inCombatSupport = false;
         this.loanedArmoryGear = new ListTag();
         this.stashedOriginalGear = new ListTag();
+        this.lostArmoryGear = new ListTag();
         clearMiningProgress();
         clearSmeltLedger();
+        clearFactoryLedger();
         clearTempDepositReturn();
     }
 
@@ -136,6 +144,7 @@ public class MaidTerminalData {
         this.inCombatSupport = (order != null && order.kind() == StationTaskOrder.OrderKind.COMBAT_SUPPORT);
         clearMiningProgress();
         clearSmeltLedger();
+        clearFactoryLedger();
         clearTempDepositReturn();
     }
 
@@ -150,6 +159,7 @@ public class MaidTerminalData {
         this.inCombatSupport = false;
         clearMiningProgress();
         clearSmeltLedger();
+        clearFactoryLedger();
         clearTempDepositReturn();
     }
 
@@ -257,6 +267,29 @@ public class MaidTerminalData {
         this.smeltLedgerTag = new CompoundTag();
     }
 
+    public boolean hasFactoryLedger() {
+        return factoryLedgerToken != null && !factoryLedgerToken.isEmpty()
+            && factoryLedgerTag != null && !factoryLedgerTag.isEmpty();
+    }
+
+    public String getFactoryLedgerToken() {
+        return factoryLedgerToken == null ? "" : factoryLedgerToken;
+    }
+
+    public CompoundTag getFactoryLedgerTag() {
+        return factoryLedgerTag == null ? new CompoundTag() : factoryLedgerTag.copy();
+    }
+
+    public void saveFactoryLedger(String token, CompoundTag ledgerTag) {
+        this.factoryLedgerToken = token == null ? "" : token;
+        this.factoryLedgerTag = ledgerTag == null ? new CompoundTag() : ledgerTag.copy();
+    }
+
+    public void clearFactoryLedger() {
+        this.factoryLedgerToken = "";
+        this.factoryLedgerTag = new CompoundTag();
+    }
+
     public long getOrderStartTick() {
         return orderStartTick;
     }
@@ -333,6 +366,10 @@ public class MaidTerminalData {
         return loanedArmoryGear != null && !loanedArmoryGear.isEmpty();
     }
 
+    public int getLoanedArmoryGearCount() {
+        return loanedArmoryGear == null ? 0 : loanedArmoryGear.size();
+    }
+
     public ListTag getStashedOriginalGear() {
         return stashedOriginalGear == null ? new ListTag() : stashedOriginalGear;
     }
@@ -343,6 +380,45 @@ public class MaidTerminalData {
 
     public boolean hasStashedOriginalGear() {
         return stashedOriginalGear != null && !stashedOriginalGear.isEmpty();
+    }
+
+    public ListTag getLostArmoryGear() {
+        return lostArmoryGear == null ? new ListTag() : lostArmoryGear;
+    }
+
+    public int getLostArmoryGearCount() {
+        return lostArmoryGear == null ? 0 : lostArmoryGear.size();
+    }
+
+    public void setLostArmoryGear(@Nullable ListTag lost) {
+        if (lost == null || lost.isEmpty()) {
+            this.lostArmoryGear = new ListTag();
+            return;
+        }
+        ListTag copied = lost.copy();
+        while (copied.size() > MAX_LOST_ARMORY_AUDIT_ENTRIES) {
+            copied.remove(0);
+        }
+        this.lostArmoryGear = copied;
+    }
+
+    public boolean hasLostArmoryGear() {
+        return lostArmoryGear != null && !lostArmoryGear.isEmpty();
+    }
+
+    public void appendLostArmoryGear(@Nullable CompoundTag entry) {
+        if (entry == null || entry.isEmpty()) return;
+        if (this.lostArmoryGear == null) {
+            this.lostArmoryGear = new ListTag();
+        }
+        this.lostArmoryGear.add(entry.copy());
+        while (this.lostArmoryGear.size() > MAX_LOST_ARMORY_AUDIT_ENTRIES) {
+            this.lostArmoryGear.remove(0);
+        }
+    }
+
+    public void clearLostArmoryGear() {
+        this.lostArmoryGear = new ListTag();
     }
 
     public CompoundTag toTag() {
@@ -362,6 +438,7 @@ public class MaidTerminalData {
         if (inCombatSupport) tag.putBoolean("InCombatSupport", true);
         if (loanedArmoryGear != null && !loanedArmoryGear.isEmpty()) tag.put("LoanedArmoryGear", loanedArmoryGear.copy());
         if (stashedOriginalGear != null && !stashedOriginalGear.isEmpty()) tag.put("StashedOriginalGear", stashedOriginalGear.copy());
+        if (lostArmoryGear != null && !lostArmoryGear.isEmpty()) tag.put("LostArmoryGear", lostArmoryGear.copy());
         if (hasMiningProgress()) {
             CompoundTag mp = new CompoundTag();
             mp.putString("Key", miningProgressKey);
@@ -377,6 +454,12 @@ public class MaidTerminalData {
             sl.putString("Token", smeltLedgerToken);
             sl.put("Data", smeltLedgerTag.copy());
             tag.put("SmeltLedger", sl);
+        }
+        if (hasFactoryLedger()) {
+            CompoundTag fl = new CompoundTag();
+            fl.putString("Token", factoryLedgerToken);
+            fl.put("Data", factoryLedgerTag.copy());
+            tag.put("FactoryLedger", fl);
         }
         if (hasTempDepositReturn()) {
             tag.putString("TempReturnDim", tempDepositReturnDim.toString());
@@ -412,6 +495,9 @@ public class MaidTerminalData {
         if (tag.contains("StashedOriginalGear", Tag.TAG_LIST)) {
             d.stashedOriginalGear = tag.getList("StashedOriginalGear", Tag.TAG_COMPOUND).copy();
         }
+        if (tag.contains("LostArmoryGear", Tag.TAG_LIST)) {
+            d.setLostArmoryGear(tag.getList("LostArmoryGear", Tag.TAG_COMPOUND));
+        }
         if (tag.contains("MiningProgress", Tag.TAG_COMPOUND)) {
             CompoundTag mp = tag.getCompound("MiningProgress");
             d.miningProgressKey = mp.getString("Key");
@@ -425,6 +511,11 @@ public class MaidTerminalData {
             CompoundTag sl = tag.getCompound("SmeltLedger");
             d.smeltLedgerToken = sl.getString("Token");
             d.smeltLedgerTag = sl.contains("Data", Tag.TAG_COMPOUND) ? sl.getCompound("Data").copy() : new CompoundTag();
+        }
+        if (tag.contains("FactoryLedger", Tag.TAG_COMPOUND)) {
+            CompoundTag fl = tag.getCompound("FactoryLedger");
+            d.factoryLedgerToken = fl.getString("Token");
+            d.factoryLedgerTag = fl.contains("Data", Tag.TAG_COMPOUND) ? fl.getCompound("Data").copy() : new CompoundTag();
         }
         if (tag.contains("TempReturnDim", Tag.TAG_STRING) && tag.contains("TempReturnPos")) {
             ResourceLocation parsed = ResourceLocation.tryParse(tag.getString("TempReturnDim"));

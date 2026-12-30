@@ -10,6 +10,7 @@ logoFile="logo.png"
 authors="${mod_authors}"
 credits="${mod_credits}"
 description='''${mod_description}'''
+updateJSONURL="https://sucking114514.github.io/maid-dispatch-hub/update.json"
 
 [[dependencies.${mod_id}]]
 modId="neoforge"

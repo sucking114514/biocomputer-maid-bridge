@@ -17,6 +17,7 @@ import com.lingsan1225.maiddispatch.maid.TerminalBehavior;
 import com.lingsan1225.maiddispatch.maid.WirelessIORouter;
 import com.lingsan1225.maiddispatch.menu.MaidRestStationMenu;
 import com.lingsan1225.maiddispatch.phone.PhoneSyncPayloads;
+import com.lingsan1225.maiddispatch.phone.PhoneWishData;
 import com.lingsan1225.maiddispatch.phone.ProgravityPhoneItem;
 import com.lingsan1225.maiddispatch.registry.ModBlockEntities;
 import com.lingsan1225.maiddispatch.workspace.WorkspaceBox;
@@ -49,6 +50,7 @@ import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.sounds.SoundEvents;
 import net.minecraft.sounds.SoundSource;
 import net.minecraft.world.Containers;
+import net.minecraft.world.InteractionHand;
 import net.minecraft.world.MenuProvider;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.player.Inventory;
@@ -144,12 +146,17 @@ public class MaidRestStationBlockEntity extends BlockEntity implements MenuProvi
     private boolean shearFoliage = false;
 
     // Phase 5：「隙间跃迁升级」与「女仆支援（武装空降）」配置（按战斗模式独立维护配装模板与弹药数量）
+    private static final int MAX_PENDING_ARMORY_HEAL_NOTICES = 16;
+
+    private record PendingArmoryHealNotice(UUID maidUuid, String maidName, int recoveredCount, List<String> lostDetails) {}
+
     private int supportCount = 1;
     private String supportCombatMode = "attack";
     private String armoryIoTag = WirelessIORouter.STANDARD_TAG_ARMORY;
     private boolean supportLowHpRetreat = true;
     private final Map<String, ItemStack[]> armoryTemplatesByMode = new LinkedHashMap<>();
     private final Map<String, Integer> supportAmmoCountByMode = new LinkedHashMap<>();
+    private final List<PendingArmoryHealNotice> pendingArmoryHealNotices = new ArrayList<>();
 
     // Phase 2：缺料双轨自动合成策略 & 多方块工厂标记卡槽 & 缺料传感记忆
     private CraftingPolicy craftingPolicy = CraftingPolicy.HANDCRAFT_FIRST;
@@ -329,7 +336,7 @@ public class MaidRestStationBlockEntity extends BlockEntity implements MenuProvi
                     }
                 }
                 if (data.hasLoanedArmoryGear() || data.hasStashedOriginalGear()) {
-                    CombatSupportService.returnGearAndRestore(level, this, maid, data);
+                    CombatSupportService.settleArmoryOnUnbind(level, this, maid, data, CombatSupportService.LOSS_REASON_UNBIND);
                 }
                 if (!maid.level().dimension().equals(level.dimension())) {
                     maid = StationWarpHelper.warpMaid(maid, level, worldPosition);
@@ -530,7 +537,12 @@ public class MaidRestStationBlockEntity extends BlockEntity implements MenuProvi
                         }
                     }
                     if (td.hasLoanedArmoryGear() || td.hasStashedOriginalGear()) {
-                        CombatSupportService.returnGearAndRestore(level, this, maid, td);
+                        CombatSupportService.SelfHealResult heal = CombatSupportService.settleArmoryOnUnbind(
+                            level, this, maid, td, CombatSupportService.LOSS_REASON_UNBIND
+                        );
+                        if (heal.returnedItems() > 0 || heal.lostReleasedCount() > 0) {
+                            recordAutoHealedArmoryNotice(maid.getUUID(), maid.getDisplayName().getString(), heal.returnedItems(), heal.lostDetails());
+                        }
                     }
                     detachMaidToIdle(maid, Component.translatable("bubble.biocomputer_maid_bridge.seat_removed"));
                 }
@@ -564,7 +576,12 @@ public class MaidRestStationBlockEntity extends BlockEntity implements MenuProvi
                                 OrderTracker.markWorkerDone(data.getActiveOrder().batchId(), OrderTracker.STATUS_RECALLED);
                             }
                             if (data.hasLoanedArmoryGear() || data.hasStashedOriginalGear()) {
-                                CombatSupportService.returnGearAndRestore(level, this, maid, data);
+                                CombatSupportService.SelfHealResult heal = CombatSupportService.settleArmoryOnUnbind(
+                                    level, this, maid, data, CombatSupportService.LOSS_REASON_UNBIND
+                                );
+                                if (heal.returnedItems() > 0 || heal.lostReleasedCount() > 0) {
+                                    recordAutoHealedArmoryNotice(maid.getUUID(), maid.getDisplayName().getString(), heal.returnedItems(), heal.lostDetails());
+                                }
                             }
                             data.unbind();
                             maid.setAndSyncData(MaidBridgeExtension.TERMINAL_DATA_KEY, data);
@@ -592,6 +609,23 @@ public class MaidRestStationBlockEntity extends BlockEntity implements MenuProvi
     public static void detachMaidToIdle(EntityMaid maid, @Nullable Component bubbleMsg) {
         MaidTerminalData data = maid.getOrCreateData(MaidBridgeExtension.TERMINAL_DATA_KEY, new MaidTerminalData());
         BlockPos oldSeat = data.getSeatPos();
+        if ((data.hasLoanedArmoryGear() || data.hasStashedOriginalGear())
+            && maid.level() instanceof ServerLevel sl) {
+            ServerLevel stationLevel = data.isBound()
+                ? StationWarpHelper.resolveLevel(sl.getServer(), data.getStationDimension())
+                : null;
+            MaidRestStationBlockEntity station = data.isBound()
+                ? StationWarpHelper.resolveStation(sl.getServer(), data.getStationDimension(), data.getStationPos(), true)
+                : null;
+            CombatSupportService.SelfHealResult heal = CombatSupportService.settleArmoryOnUnbind(
+                stationLevel != null ? stationLevel : sl, station, maid, data, CombatSupportService.LOSS_REASON_UNBIND
+            );
+            if (station != null && (heal.returnedItems() > 0 || heal.lostReleasedCount() > 0)) {
+                station.recordAutoHealedArmoryNotice(
+                    maid.getUUID(), maid.getDisplayName().getString(), heal.returnedItems(), heal.lostDetails()
+                );
+            }
+        }
         data.unbind();
         maid.setAndSyncData(MaidBridgeExtension.TERMINAL_DATA_KEY, data);
         if (maid.level() instanceof ServerLevel sl && (maid.isPassenger() || maid.isMaidInSittingPose())) {
@@ -1162,7 +1196,12 @@ public class MaidRestStationBlockEntity extends BlockEntity implements MenuProvi
             boolean wasCombatSupport = data.isInCombatSupport()
                 || (ord != null && ord.kind() == StationTaskOrder.OrderKind.COMBAT_SUPPORT);
             if (data.hasLoanedArmoryGear() || data.hasStashedOriginalGear()) {
-                CombatSupportService.returnGearAndRestore(level, this, maid, data);
+                CombatSupportService.SelfHealResult heal = CombatSupportService.selfHealResidualArmoryLedger(
+                    level, this, maid, data, CombatSupportService.LOSS_REASON_MISSING_ON_MAID
+                );
+                if (heal.lostReleasedCount() > 0) {
+                    recordAutoHealedArmoryNotice(maid.getUUID(), maid.getDisplayName().getString(), 0, heal.lostDetails());
+                }
             }
             depositRecalledMaidItems(level, maid, ord, wasCombatSupport);
             data.clearOrder();
@@ -1207,7 +1246,12 @@ public class MaidRestStationBlockEntity extends BlockEntity implements MenuProvi
                 boolean wasCombatSupport = data.isInCombatSupport()
                     || (ord != null && ord.kind() == StationTaskOrder.OrderKind.COMBAT_SUPPORT);
                 if (data.hasLoanedArmoryGear() || data.hasStashedOriginalGear()) {
-                    CombatSupportService.returnGearAndRestore(level, this, maid, data);
+                    CombatSupportService.SelfHealResult heal = CombatSupportService.selfHealResidualArmoryLedger(
+                        level, this, maid, data, CombatSupportService.LOSS_REASON_MISSING_ON_MAID
+                    );
+                    if (heal.lostReleasedCount() > 0) {
+                        recordAutoHealedArmoryNotice(maid.getUUID(), maid.getDisplayName().getString(), 0, heal.lostDetails());
+                    }
                 }
                 depositRecalledMaidItems(level, maid, ord, wasCombatSupport);
                 data.clearOrder();
@@ -1260,9 +1304,73 @@ public class MaidRestStationBlockEntity extends BlockEntity implements MenuProvi
 
     // ==================== Phase 5：开关式「女仆支援（武装空降）」 ====================
 
-    public record CombatSupportDeployResult(int deployedCount, int totalEquippedSlots, boolean ammoShortage, int totalAmmoNeeded, int totalAmmoAvailable) {}
+    public record CombatSupportDeployResult(
+        int deployedCount,
+        int totalEquippedSlots,
+        boolean ammoShortage,
+        int totalAmmoNeeded,
+        int totalAmmoAvailable,
+        int recoveredLegacyCount,
+        int lostReleasedCount,
+        int unreturnedOnMaidCount,
+        String zeroEquipReason,
+        String lostDetailsSummary,
+        String unreturnedDetailsSummary,
+        String failureReason
+    ) {
+        public static CombatSupportDeployResult failed(String reason) {
+            return new CombatSupportDeployResult(0, 0, false, 0, 0, 0, 0, 0, "", "", "", reason == null ? "" : reason);
+        }
+    }
 
-    public record CombatSupportWithdrawResult(int recalledCount, int totalReturnedItems, int totalDepositedLoot) {}
+    public record CombatSupportWithdrawResult(
+        int recalledCount,
+        int totalReturnedItems,
+        int totalDepositedLoot,
+        int lostCount,
+        int unreturnedCount,
+        String lostDetailsSummary,
+        String unreturnedDetailsSummary
+    ) {}
+
+    /**
+     * 记录一次后台首刻自愈/退场结算产生的遗留军械回收或遗失审计摘要，
+     * 便于玩家下次呼叫「女仆支援」时收到清晰的一次性回执。
+     */
+    public void recordAutoHealedArmoryNotice(
+        @Nullable UUID maidUuid,
+        @Nullable String maidName,
+        int recoveredCount,
+        @Nullable List<String> lostDetails
+    ) {
+        List<String> cleanLost = lostDetails == null ? List.of() : lostDetails.stream()
+            .filter(s -> s != null && !s.isBlank())
+            .toList();
+        if (recoveredCount <= 0 && cleanLost.isEmpty()) return;
+
+        UUID id = maidUuid != null ? maidUuid : new UUID(0L, 0L);
+        String name = (maidName == null || maidName.isBlank()) ? "女仆" : maidName;
+        pendingArmoryHealNotices.add(new PendingArmoryHealNotice(id, name, Math.max(0, recoveredCount), List.copyOf(cleanLost)));
+        while (pendingArmoryHealNotices.size() > MAX_PENDING_ARMORY_HEAL_NOTICES) {
+            pendingArmoryHealNotices.remove(0);
+        }
+        setChanged();
+        syncToClients();
+    }
+
+    private static String joinSummary(List<String> details, int maxItems) {
+        if (details == null || details.isEmpty()) return "";
+        int limit = Math.max(1, maxItems);
+        if (details.size() <= limit) {
+            return String.join("、", details);
+        }
+        return String.join("、", details.subList(0, limit)) + " 等共 " + details.size() + " 项";
+    }
+
+    private static String truncateAlertDetail(String text) {
+        if (text == null) return "";
+        return text.length() <= 96 ? text : (text.substring(0, 95) + "…");
+    }
 
     public int getActiveCombatSupportCount(ServerLevel level) {
         int count = 0;
@@ -1280,7 +1388,7 @@ public class MaidRestStationBlockEntity extends BlockEntity implements MenuProvi
 
     public CombatSupportDeployResult deployCombatSupport(ServerLevel stationLevel, ServerPlayer player, String stationKey) {
         if (!hasWarpDispatchUpgrade()) {
-            return new CombatSupportDeployResult(0, 0, false, 0, 0);
+            return CombatSupportDeployResult.failed("请先在休息站「支援」页签安装「隙间跃迁升级」以解锁「女仆支援（武装空降）」！");
         }
         List<EntityMaid> idleCandidates = new ArrayList<>(collectIdleWorkingMaids(stationLevel));
         int want = Math.max(1, Math.min(4, supportCount));
@@ -1292,7 +1400,7 @@ public class MaidRestStationBlockEntity extends BlockEntity implements MenuProvi
             selectedMaids.add(chosen);
         }
         if (selectedMaids.isEmpty()) {
-            return new CombatSupportDeployResult(0, 0, false, 0, 0);
+            return CombatSupportDeployResult.failed("当前没有空闲且在工作时间的入驻女仆可执行武装支援！");
         }
 
         String activeMode = getSupportCombatMode();
@@ -1308,15 +1416,32 @@ public class MaidRestStationBlockEntity extends BlockEntity implements MenuProvi
 
         int deployed = 0;
         int totalEquipped = 0;
+        int totalRecovered = 0;
+        int totalLostReleased = 0;
+        int totalUnreturnedOnMaid = 0;
+        int armoryUnavailableCount = 0;
+        List<String> allLostDetails = new ArrayList<>();
+        List<String> allUnreturnedDetails = new ArrayList<>();
+
         ServerLevel playerLevel = player.serverLevel();
         // P1 #4：空降前先核验玩家周边存在安全实心落脚点，防止在飞行/岩浆/虚空上方呼叫支援把女仆传进危险位置
         BlockPos verifiedDropPos = StationWarpHelper.findSafeWarpPos(playerLevel, player.blockPosition());
         if (verifiedDropPos == null) {
-            player.displayClientMessage(
-                Component.literal("§c[女仆支援] §f你当前位置附近（高空/岩浆/虚空上方）找不到安全落脚点，已取消空降以防女仆坠亡！"),
-                true
-            );
-            return new CombatSupportDeployResult(0, 0, false, 0, 0);
+            String unsafeReason = "你当前位置附近（高空/岩浆/虚空上方）找不到安全落脚点，已取消空降以防女仆坠亡！";
+            player.displayClientMessage(Component.literal("§c[女仆支援] §f" + unsafeReason), true);
+            return CombatSupportDeployResult.failed(unsafeReason);
+        }
+
+        // 合并消费此前后台首刻自愈留存的一次性旧账提示，避免存档刚加载完成自愈后玩家毫不知情
+        if (!pendingArmoryHealNotices.isEmpty()) {
+            for (PendingArmoryHealNotice notice : pendingArmoryHealNotices) {
+                totalRecovered += notice.recoveredCount();
+                for (String lostItem : notice.lostDetails()) {
+                    allLostDetails.add(notice.maidName() + "：" + lostItem);
+                    totalLostReleased++;
+                }
+            }
+            pendingArmoryHealNotices.clear();
         }
 
         for (int i = 0; i < selectedMaids.size(); i++) {
@@ -1325,8 +1450,25 @@ public class MaidRestStationBlockEntity extends BlockEntity implements MenuProvi
 
             MaidTerminalData data = chosen.getOrCreateData(MaidBridgeExtension.TERMINAL_DATA_KEY, new MaidTerminalData());
             data.setStationDimension(stationLevel.dimension().location());
-            // 先在休息站穿戴军械库装备（按均分后弹药配额领取）并暂存原工程工具
-            totalEquipped += CombatSupportService.equipFromArmory(stationLevel, this, chosen, data, thisQuota);
+            // 先在休息站穿戴军械库装备（按均分后弹药配额领取），同步完成遗留旧账回收/遗失审计并暂存原工程工具
+            CombatSupportService.EquipArmoryResult eqRes = CombatSupportService.equipFromArmoryDetailed(
+                stationLevel, this, chosen, data, thisQuota
+            );
+            String maidName = chosen.getDisplayName().getString();
+            totalEquipped += eqRes.equippedParts();
+            totalRecovered += eqRes.recoveredCount();
+            totalLostReleased += eqRes.lostReleasedCount();
+            for (String d : eqRes.lostDetails()) {
+                allLostDetails.add(maidName + "：" + d);
+            }
+            if ("armory_unavailable".equals(eqRes.blockReason())) {
+                armoryUnavailableCount++;
+            } else if (eqRes.remainingUnreturnedCount() > 0) {
+                totalUnreturnedOnMaid += eqRes.remainingUnreturnedCount();
+                for (String d : eqRes.unreturnedDetails()) {
+                    allUnreturnedDetails.add(maidName + "：" + d);
+                }
+            }
 
             StationTaskOrder order = new StationTaskOrder(
                 StationTaskOrder.OrderKind.COMBAT_SUPPORT,
@@ -1364,6 +1506,93 @@ public class MaidRestStationBlockEntity extends BlockEntity implements MenuProvi
             deployed++;
         }
 
+        String lostSummary = joinSummary(allLostDetails, 4);
+        String unreturnedSummary = joinSummary(allUnreturnedDetails, 4);
+        String zeroEquipReason = "";
+        if (deployed > 0 && totalEquipped == 0) {
+            if (armoryUnavailableCount >= deployed) {
+                String tagDisplay = StandardIoTag.displayLabel(armoryIoTag);
+                zeroEquipReason = tagDisplay.isBlank()
+                    ? "未找到可用的军械库容器（请在休息站「隙间」页签绑定军械库隙间或划定公用储物工作区）"
+                    : ("未找到标签为「" + tagDisplay + "」的可用军械库容器，请检查休息站「隙间」配置");
+            } else if (totalUnreturnedOnMaid > 0) {
+                zeroEquipReason = "旧借出装备因军械库已满仍留在女仆身上，且其余槽位暂无匹配装备";
+            } else {
+                zeroEquipReason = "军械库为空，或没有匹配当前「" + CombatSupportService.combatModeDisplayName(activeMode) + "」模式配装模板的装备";
+            }
+        }
+
+        if (deployed > 0) {
+            // 1. 遗留旧账找回归还 / 遗失清理提示
+            if (totalRecovered > 0 || totalLostReleased > 0) {
+                String equipTail = totalEquipped > 0 ? "本次支援已重新配装。" : "本次支援已继续出动。";
+                String healMsg;
+                if (totalRecovered > 0 && totalLostReleased > 0) {
+                    healMsg = "§e[女仆支援] §f已回收 " + totalRecovered + " 件、清理遗失 " + totalLostReleased
+                        + " 件遗留借出装备（遗失：" + lostSummary + "），" + equipTail;
+                } else if (totalRecovered > 0) {
+                    healMsg = "§a[女仆支援] §f已回收归还 " + totalRecovered + " 件遗留借出装备，" + equipTail;
+                } else {
+                    healMsg = "§e[女仆支援] §f已清理 " + totalLostReleased + " 件遗留遗失借出装备（" + lostSummary
+                        + "，已记入遗失审计），" + equipTail;
+                }
+                player.displayClientMessage(Component.literal(healMsg), false);
+            }
+
+            // 2. 个别借出装备因军械库已满留在女仆身上（不阻塞其余槽位配装）
+            if (totalUnreturnedOnMaid > 0) {
+                player.displayClientMessage(
+                    Component.literal("§e[女仆支援] §f有 " + totalUnreturnedOnMaid + " 件旧借出装备因军械库已满未能回库（"
+                        + unreturnedSummary + "），已保留对应槽位并继续完成其余槽位配装。"),
+                    false
+                );
+            }
+
+            // 3. 0 件装备时明确提示原因，不再静默空降
+            if (totalEquipped == 0 && !zeroEquipReason.isEmpty()) {
+                player.displayClientMessage(
+                    Component.literal("§e[女仆支援] §f本次支援已空降 " + deployed + " 名女仆，但未穿戴军械装备（原因：" + zeroEquipReason + "）。"),
+                    false
+                );
+            }
+
+            // 4. 若存在遗失或未结清借出明细，同步记录到休息站告警与手机通知，方便玩家追踪去向
+            if (totalLostReleased > 0 || totalUnreturnedOnMaid > 0) {
+                AlertState nextAlert = totalLostReleased > 0 ? AlertState.MISSING_SUPPLY : AlertState.FULL;
+                String alertText;
+                if (totalLostReleased > 0 && totalUnreturnedOnMaid > 0) {
+                    alertText = "军械遗失:" + lostSummary + " | 未还:" + unreturnedSummary;
+                } else if (totalLostReleased > 0) {
+                    alertText = "军械遗失:" + lostSummary;
+                } else {
+                    alertText = "军械未还:" + unreturnedSummary;
+                }
+                setAlertState(stationLevel, nextAlert, truncateAlertDetail(alertText));
+
+                if (stationKey != null && !stationKey.isBlank()) {
+                    StringBuilder phoneAudit = new StringBuilder();
+                    if (totalLostReleased > 0) {
+                        phoneAudit.append("已自动清理 ").append(totalLostReleased)
+                            .append(" 件遗失的借出军械并记入审计（").append(lostSummary).append("）");
+                    }
+                    if (totalUnreturnedOnMaid > 0) {
+                        if (!phoneAudit.isEmpty()) phoneAudit.append("；");
+                        phoneAudit.append("另有 ").append(totalUnreturnedOnMaid)
+                            .append(" 件旧借出军械因军械库已满仍留在女仆身上（").append(unreturnedSummary)
+                            .append("），已跳过该槽并完成其余配装");
+                    }
+                    PhoneWishData.get(playerLevel).pushDirectNotification(
+                        playerLevel,
+                        player.getUUID(),
+                        stationKey,
+                        "【" + stationName + " · 军械审计】",
+                        phoneAudit.toString(),
+                        true
+                    );
+                }
+            }
+        }
+
         if (ammoShortage && deployed > 0) {
             String hint = totalAmmoAvailable <= 0
                 ? ("§e[女仆支援] §f军械库中暂无对应弹药（共需 " + totalAmmoNeeded + " 发），请及时补充！")
@@ -1376,13 +1605,31 @@ public class MaidRestStationBlockEntity extends BlockEntity implements MenuProvi
             setChanged();
             syncToClients();
         }
-        return new CombatSupportDeployResult(deployed, totalEquipped, ammoShortage, totalAmmoNeeded, totalAmmoAvailable);
+        return new CombatSupportDeployResult(
+            deployed,
+            totalEquipped,
+            ammoShortage,
+            totalAmmoNeeded,
+            totalAmmoAvailable,
+            totalRecovered,
+            totalLostReleased,
+            totalUnreturnedOnMaid,
+            zeroEquipReason,
+            lostSummary,
+            unreturnedSummary,
+            ""
+        );
     }
 
     public CombatSupportWithdrawResult withdrawCombatSupport(ServerLevel stationLevel) {
         int recalled = 0;
         int returnedItems = 0;
         int depositedLoot = 0;
+        int lostCount = 0;
+        int unreturnedCount = 0;
+        List<String> lostDetails = new ArrayList<>();
+        List<String> unreturnedDetails = new ArrayList<>();
+
         for (BoundMaidEntry entry : boundMaids) {
             EntityMaid maid = StationWarpHelper.findMaidAcrossDimensions(stationLevel.getServer(), entry.maidUuid, stationLevel);
             if (maid == null || !maid.isAlive()) continue;
@@ -1396,8 +1643,24 @@ public class MaidRestStationBlockEntity extends BlockEntity implements MenuProvi
             if (ord != null) {
                 OrderTracker.markWorkerDone(ord.batchId(), OrderTracker.STATUS_RECALLED);
             }
-            // 1. 先归还军械库装备与剩余弹药并还原原工程工具
-            returnedItems += CombatSupportService.returnGearAndRestore(stationLevel, this, maid, data);
+            // 1. 先全容器/附近掉落物对账归位，归还军械库装备与剩余弹药并还原原工程工具；确认遗失条目直接转入遗失审计避免卡账
+            CombatSupportService.SelfHealResult heal = CombatSupportService.selfHealResidualArmoryLedger(
+                stationLevel, this, maid, data, CombatSupportService.LOSS_REASON_MISSING_ON_MAID
+            );
+            returnedItems += heal.returnedItems();
+            String maidName = maid.getDisplayName().getString();
+            if (heal.lostReleasedCount() > 0) {
+                lostCount += heal.lostReleasedCount();
+                for (String d : heal.lostDetails()) {
+                    lostDetails.add(maidName + "：" + d);
+                }
+            }
+            if (heal.remainingOnMaidCount() > 0) {
+                unreturnedCount += heal.remainingOnMaidCount();
+                for (String d : heal.remainingOnMaidDetails()) {
+                    unreturnedDetails.add(maidName + "：" + d);
+                }
+            }
             // 2. 再自动卸货一次，清理战斗途中拾取的战利品（严格遵守防误存矩阵、食物专槽与 9 格过滤）
             depositedLoot += WirelessIORouter.depositByStationIO(
                 stationLevel, this, maid, "", ord != null ? ord.sourceComputerKey() : null
@@ -1411,11 +1674,24 @@ public class MaidRestStationBlockEntity extends BlockEntity implements MenuProvi
             ));
             recalled++;
         }
+
+        String lostSummary = joinSummary(lostDetails, 4);
+        String unreturnedSummary = joinSummary(unreturnedDetails, 4);
+        if (lostCount > 0 || unreturnedCount > 0) {
+            AlertState nextAlert = lostCount > 0 ? AlertState.MISSING_SUPPLY : AlertState.FULL;
+            String detail = lostCount > 0
+                ? ("军械遗失:" + lostSummary + (unreturnedCount > 0 ? (" | 未还:" + unreturnedSummary) : ""))
+                : ("军械未还:" + unreturnedSummary);
+            setAlertState(stationLevel, nextAlert, truncateAlertDetail(detail));
+        }
+
         if (recalled > 0) {
             setChanged();
             syncToClients();
         }
-        return new CombatSupportWithdrawResult(recalled, returnedItems, depositedLoot);
+        return new CombatSupportWithdrawResult(
+            recalled, returnedItems, depositedLoot, lostCount, unreturnedCount, lostSummary, unreturnedSummary
+        );
     }
 
     public void moveMaidOrder(UUID maidUuid, int delta) {
@@ -1552,8 +1828,160 @@ public class MaidRestStationBlockEntity extends BlockEntity implements MenuProvi
     }
 
     /**
+     * 统计女仆当前实际持有的全部可食用食物数量：
+     * 遍历可用背包全部格 + 主手 + 副手 + 隐藏格（MaidHideInventory[0]）。
+     */
+    public static int countCarriedEdibleFood(@Nullable EntityMaid maid) {
+        if (maid == null) return 0;
+        int total = 0;
+        IItemHandler bp = maid.getAvailableBackpackInv();
+        if (bp != null) {
+            for (int i = 0; i < bp.getSlots(); i++) {
+                ItemStack st = bp.getStackInSlot(i);
+                if (isEdibleFood(st)) {
+                    total += st.getCount();
+                }
+            }
+        }
+        ItemStack main = maid.getMainHandItem();
+        if (isEdibleFood(main)) {
+            total += main.getCount();
+        }
+        ItemStack off = maid.getOffhandItem();
+        if (isEdibleFood(off)) {
+            total += off.getCount();
+        }
+        ItemStackHandler hideInv = maid.getHideInv();
+        if (hideInv != null && hideInv.getSlots() > 0) {
+            ItemStack hide = hideInv.getStackInSlot(0);
+            if (isEdibleFood(hide)) {
+                total += hide.getCount();
+            }
+        }
+        return total;
+    }
+
+    /**
+     * 计算女仆距离食堂每人持有上限（{@link #CANTEEN_TARGET_PER_MAID}）的剩余可补给配额。
+     */
+    public static int remainingCanteenQuota(@Nullable EntityMaid maid) {
+        return Math.max(0, CANTEEN_TARGET_PER_MAID - countCarriedEdibleFood(maid));
+    }
+
+    /**
+     * 快速检查女仆主手、副手或隐藏格中是否滞留了可食用食物。
+     */
+    public static boolean hasHandheldOrHiddenFood(@Nullable EntityMaid maid) {
+        if (maid == null) return false;
+        if (isEdibleFood(maid.getMainHandItem()) || isEdibleFood(maid.getOffhandItem())) {
+            return true;
+        }
+        ItemStackHandler hideInv = maid.getHideInv();
+        return hideInv != null && hideInv.getSlots() > 0 && isEdibleFood(hideInv.getStackInSlot(0));
+    }
+
+    /**
+     * 主动回收女仆主手、副手与隐藏格（MaidHideInventory[0]）中的剩余食物：
+     * 仅在非进食状态且女仆处于待命（无在途订单）或武装支援（COMBAT_SUPPORT）时执行，
+     * 优先并回食物专槽，其次放入未受保护的背包同类未满格/空格；绝不触碰非食物物品，放不下时保持原位不丢弃不复制。
+     */
+    public static boolean reclaimMaidHandheldFood(ServerLevel level, @Nullable MaidRestStationBlockEntity station, @Nullable EntityMaid maid) {
+        if (level == null || station == null || maid == null || !maid.isAlive()) return false;
+        if (maid.isUsingItem()) return false;
+        if (MaidBridgeExtension.TERMINAL_DATA_KEY == null) return false;
+        if (!MaidBridgeExtension.TERMINAL_TASK_UID.equals(maid.getTask().getUid())) return false;
+
+        MaidTerminalData data = maid.getOrCreateData(MaidBridgeExtension.TERMINAL_DATA_KEY, new MaidTerminalData());
+        if (!data.isBound()) return false;
+        StationTaskOrder activeOrder = data.getActiveOrder();
+        boolean isIdle = !data.hasActiveOrder();
+        boolean isCombatSupport = data.isInCombatSupport()
+            || (activeOrder != null && activeOrder.kind() == StationTaskOrder.OrderKind.COMBAT_SUPPORT);
+        if (!isIdle && !isCombatSupport) return false;
+
+        IItemHandler bp = maid.getAvailableBackpackInv();
+        if (bp == null || bp.getSlots() <= 0) return false;
+
+        boolean movedAny = false;
+        if (reclaimFoodFromHand(station, maid, bp, InteractionHand.MAIN_HAND)) {
+            movedAny = true;
+        }
+        if (reclaimFoodFromHand(station, maid, bp, InteractionHand.OFF_HAND)) {
+            movedAny = true;
+        }
+        if (reclaimFoodFromHideInv(station, maid, bp)) {
+            movedAny = true;
+        }
+        return movedAny;
+    }
+
+    private static boolean reclaimFoodFromHand(MaidRestStationBlockEntity station, EntityMaid maid, IItemHandler bp, InteractionHand hand) {
+        ItemStack held = maid.getItemInHand(hand);
+        if (!isEdibleFood(held)) return false;
+        int beforeCount = held.getCount();
+        ItemStack remaining = insertFoodIntoMaidBackpack(station, bp, held);
+        if (remaining.getCount() == beforeCount) {
+            return false;
+        }
+        maid.setItemInHand(hand, remaining.isEmpty() ? ItemStack.EMPTY : remaining);
+        return true;
+    }
+
+    private static boolean reclaimFoodFromHideInv(MaidRestStationBlockEntity station, EntityMaid maid, IItemHandler bp) {
+        ItemStackHandler hideInv = maid.getHideInv();
+        if (hideInv == null || hideInv.getSlots() <= 0) return false;
+        ItemStack hidden = hideInv.getStackInSlot(0);
+        if (!isEdibleFood(hidden)) return false;
+        ItemStack extracted = hideInv.extractItem(0, hidden.getCount(), false);
+        if (extracted.isEmpty()) return false;
+        int extractedCount = extracted.getCount();
+        ItemStack remaining = insertFoodIntoMaidBackpack(station, bp, extracted);
+        if (!remaining.isEmpty()) {
+            ItemStack leftover = hideInv.insertItem(0, remaining, false);
+            if (!leftover.isEmpty()) {
+                hideInv.setStackInSlot(0, leftover);
+            }
+        }
+        return remaining.getCount() < extractedCount;
+    }
+
+    private static ItemStack insertFoodIntoMaidBackpack(MaidRestStationBlockEntity station, IItemHandler bp, ItemStack stack) {
+        ItemStack remaining = stack.copy();
+        int foodSlot = station.getFoodSlotIndex();
+        int slots = bp.getSlots();
+
+        // 1. 优先按原始槽位并回食物专槽（空槽或同物品同组件且未满）
+        if (foodSlot >= 0 && foodSlot < slots && !remaining.isEmpty()) {
+            ItemStack existing = bp.getStackInSlot(foodSlot);
+            if (existing.isEmpty() || ItemStack.isSameItemSameComponents(existing, remaining)) {
+                remaining = bp.insertItem(foodSlot, remaining, false);
+            }
+        }
+        // 2. 其次并入背包中未受保护的同类未满格
+        if (!remaining.isEmpty()) {
+            for (int i = 0; i < slots && !remaining.isEmpty(); i++) {
+                if (i == foodSlot || station.isSlotProtected(i)) continue;
+                ItemStack existing = bp.getStackInSlot(i);
+                if (!existing.isEmpty() && ItemStack.isSameItemSameComponents(existing, remaining)) {
+                    remaining = bp.insertItem(i, remaining, false);
+                }
+            }
+        }
+        // 3. 最后放入背包中未受保护的空格
+        if (!remaining.isEmpty()) {
+            for (int i = 0; i < slots && !remaining.isEmpty(); i++) {
+                if (i == foodSlot || station.isSlotProtected(i)) continue;
+                if (bp.getStackInSlot(i).isEmpty()) {
+                    remaining = bp.insertItem(i, remaining, false);
+                }
+            }
+        }
+        return remaining;
+    }
+
+    /**
      * 休息站食堂自动均分逻辑（每 2 秒执行一次）：
-     * 按「当前专属食物格存粮最少」的顺序轮流向已入队且已加载的女仆发放食物（每人上限 16 个），
+     * 按「女仆实际持有的全部食物总量最少」的顺序轮流补粮（含背包全部格、主副手与隐藏格，每人总上限 16 份），
      * 若目标女仆的专属食物格放着非食物物品则跳过不覆盖，保护玩家手动放置的道具。
      */
     private void tickDistributeCanteenFood(ServerLevel level) {
@@ -1564,46 +1992,73 @@ public class MaidRestStationBlockEntity extends BlockEntity implements MenuProvi
         for (BoundMaidEntry entry : boundMaids) {
             EntityMaid maid = StationWarpHelper.findMaidAcrossDimensions(level.getServer(), entry.maidUuid, level);
             if (maid == null || !maid.isAlive()) continue;
+            if (!maid.isUsingItem() && hasHandheldOrHiddenFood(maid)) {
+                reclaimMaidHandheldFood(level, this, maid);
+            }
             IItemHandler bp = maid.getAvailableBackpackInv();
-            if (foodSlotIndex >= bp.getSlots()) continue;
+            if (bp == null || foodSlotIndex >= bp.getSlots()) continue;
             ItemStack cur = bp.getStackInSlot(foodSlotIndex);
             if (!cur.isEmpty() && !isEdibleFood(cur)) continue;
-            int limit = Math.min(CANTEEN_TARGET_PER_MAID, cur.isEmpty() ? CANTEEN_TARGET_PER_MAID : cur.getMaxStackSize());
-            if (cur.getCount() < limit) {
+            int quota = remainingCanteenQuota(maid);
+            if (quota <= 0) continue;
+            int slotCap = cur.isEmpty()
+                ? bp.getSlotLimit(foodSlotIndex)
+                : Math.min(bp.getSlotLimit(foodSlotIndex), cur.getMaxStackSize());
+            int limit = Math.min(cur.getCount() + quota, slotCap);
+            if (cur.getCount() < limit && findMatchingCanteenSlot(cur) >= 0) {
                 candidates.add(maid);
             }
         }
         if (candidates.isEmpty()) return;
 
         int rounds = Math.min(8, candidates.size() * 2);
-        for (int r = 0; r < rounds; r++) {
+        for (int r = 0; r < rounds && !candidates.isEmpty(); r++) {
             EntityMaid hungriest = null;
-            int minCount = Integer.MAX_VALUE;
+            int minCarried = Integer.MAX_VALUE;
+            int bestSrcSlot = -1;
             for (EntityMaid m : candidates) {
                 IItemHandler bp = m.getAvailableBackpackInv();
+                if (bp == null || foodSlotIndex >= bp.getSlots()) continue;
                 ItemStack cur = bp.getStackInSlot(foodSlotIndex);
                 if (!cur.isEmpty() && !isEdibleFood(cur)) continue;
-                int limit = Math.min(CANTEEN_TARGET_PER_MAID, cur.isEmpty() ? CANTEEN_TARGET_PER_MAID : cur.getMaxStackSize());
+                int carried = countCarriedEdibleFood(m);
+                int quota = Math.max(0, CANTEEN_TARGET_PER_MAID - carried);
+                if (quota <= 0) continue;
+                int slotCap = cur.isEmpty()
+                    ? bp.getSlotLimit(foodSlotIndex)
+                    : Math.min(bp.getSlotLimit(foodSlotIndex), cur.getMaxStackSize());
+                int limit = Math.min(cur.getCount() + quota, slotCap);
                 if (cur.getCount() >= limit) continue;
-                if (cur.getCount() < minCount) {
-                    minCount = cur.getCount();
+                int srcSlot = findMatchingCanteenSlot(cur);
+                if (srcSlot < 0) continue;
+                if (carried < minCarried) {
+                    minCarried = carried;
                     hungriest = m;
+                    bestSrcSlot = srcSlot;
                 }
             }
-            if (hungriest == null) break;
+            if (hungriest == null || bestSrcSlot < 0) break;
 
             IItemHandler bp = hungriest.getAvailableBackpackInv();
-            ItemStack existing = bp.getStackInSlot(foodSlotIndex);
-            int srcSlot = findMatchingCanteenSlot(existing);
-            if (srcSlot < 0) break;
-
-            ItemStack pulled = canteenSlots.extractItem(srcSlot, 1, true);
-            if (pulled.isEmpty()) break;
-            ItemStack rem = bp.insertItem(foodSlotIndex, pulled, false);
-            if (rem.getCount() < pulled.getCount()) {
-                canteenSlots.extractItem(srcSlot, pulled.getCount() - rem.getCount(), false);
-            } else {
+            ItemStack simPulled = canteenSlots.extractItem(bestSrcSlot, 1, true);
+            if (simPulled.isEmpty()) break;
+            int simCount = simPulled.getCount();
+            ItemStack simRem = bp.insertItem(foodSlotIndex, simPulled.copy(), true);
+            int canInsert = simCount - simRem.getCount();
+            if (canInsert <= 0) {
                 candidates.remove(hungriest);
+                continue;
+            }
+
+            ItemStack extracted = canteenSlots.extractItem(bestSrcSlot, canInsert, false);
+            if (extracted.isEmpty()) break;
+            int extractedCount = extracted.getCount();
+            ItemStack rem = bp.insertItem(foodSlotIndex, extracted.copy(), false);
+            if (!rem.isEmpty()) {
+                canteenSlots.insertItem(bestSrcSlot, rem, false);
+                if (rem.getCount() >= extractedCount) {
+                    candidates.remove(hungriest);
+                }
             }
         }
     }
@@ -1785,8 +2240,10 @@ public class MaidRestStationBlockEntity extends BlockEntity implements MenuProvi
         }
         tag.putByteArray("ProtectedSlots", protBytes);
 
-        // 女仆列表实时状态（支持跨维度查找外勤女仆）
+        // 女仆列表实时状态（支持跨维度查找外勤女仆）与遗失军械审计摘要
         ListTag maidList = new ListTag();
+        int totalLostArmoryCount = 0;
+        ListTag lostArmorySummary = new ListTag();
         for (BoundMaidEntry entry : boundMaids) {
             CompoundTag mTag = new CompoundTag();
             mTag.putUUID("Uuid", entry.maidUuid);
@@ -1797,8 +2254,17 @@ public class MaidRestStationBlockEntity extends BlockEntity implements MenuProvi
             if (maid != null) {
                 boolean sameDim = maid.level().dimension().equals(level.dimension());
                 mTag.putInt("EntityId", sameDim ? maid.getId() : -1);
-                mTag.putString("Name", maid.getDisplayName().getString());
+                String liveName = maid.getDisplayName().getString();
+                mTag.putString("Name", liveName);
                 MaidTerminalData td = maid.getOrCreateData(MaidBridgeExtension.TERMINAL_DATA_KEY, new MaidTerminalData());
+                if (td.hasLostArmoryGear()) {
+                    ListTag lost = td.getLostArmoryGear();
+                    totalLostArmoryCount += lost.size();
+                    for (int li = lost.size() - 1; li >= 0 && lostArmorySummary.size() < 6; li--) {
+                        String desc = CombatSupportService.describeLedgerEntry(level.registryAccess(), lost.getCompound(li));
+                        lostArmorySummary.add(StringTag.valueOf(liveName + "：" + desc));
+                    }
+                }
                 String status;
                 if (maid.getScheduleDetail() != Activity.WORK) {
                     status = "off_duty";
@@ -1830,6 +2296,8 @@ public class MaidRestStationBlockEntity extends BlockEntity implements MenuProvi
             maidList.add(mTag);
         }
         tag.put("Maids", maidList);
+        tag.putInt("LostArmoryCount", totalLostArmoryCount);
+        tag.put("LostArmorySummary", lostArmorySummary);
 
         // 排队任务列表实时快照（供「任务队列」标签页查看、诊断与单条取消）
         List<EntityMaid> idleNow = collectIdleWorkingMaids(level);
@@ -2215,6 +2683,23 @@ public class MaidRestStationBlockEntity extends BlockEntity implements MenuProvi
             workspaceListTag.add(box.toTag());
         }
         tag.put("WorkspaceBoxes", workspaceListTag);
+
+        if (!pendingArmoryHealNotices.isEmpty()) {
+            ListTag healList = new ListTag();
+            for (PendingArmoryHealNotice notice : pendingArmoryHealNotices) {
+                CompoundTag nt = new CompoundTag();
+                nt.putUUID("MaidUuid", notice.maidUuid());
+                nt.putString("MaidName", notice.maidName());
+                nt.putInt("Recovered", notice.recoveredCount());
+                ListTag lostList = new ListTag();
+                for (String s : notice.lostDetails()) {
+                    lostList.add(StringTag.valueOf(s));
+                }
+                nt.put("Lost", lostList);
+                healList.add(nt);
+            }
+            tag.put("PendingArmoryHealNotices", healList);
+        }
     }
 
     @Override
@@ -2351,6 +2836,28 @@ public class MaidRestStationBlockEntity extends BlockEntity implements MenuProvi
             }
             workspaceIndex.clearAllCaches();
             workspaceInitialScanPending = !workspaceBoxes.isEmpty();
+        }
+
+        pendingArmoryHealNotices.clear();
+        if (tag.contains("PendingArmoryHealNotices", Tag.TAG_LIST)) {
+            ListTag healList = tag.getList("PendingArmoryHealNotices", Tag.TAG_COMPOUND);
+            for (int i = 0; i < healList.size() && pendingArmoryHealNotices.size() < MAX_PENDING_ARMORY_HEAL_NOTICES; i++) {
+                CompoundTag nt = healList.getCompound(i);
+                UUID id = nt.hasUUID("MaidUuid") ? nt.getUUID("MaidUuid") : new UUID(0L, 0L);
+                String name = nt.getString("MaidName");
+                int rec = Math.max(0, nt.getInt("Recovered"));
+                List<String> lostItems = new ArrayList<>();
+                ListTag lostTag = nt.getList("Lost", Tag.TAG_STRING);
+                for (int j = 0; j < lostTag.size(); j++) {
+                    String s = lostTag.getString(j);
+                    if (!s.isBlank()) lostItems.add(s);
+                }
+                if (rec > 0 || !lostItems.isEmpty()) {
+                    pendingArmoryHealNotices.add(new PendingArmoryHealNotice(
+                        id, name.isBlank() ? "女仆" : name, rec, List.copyOf(lostItems)
+                    ));
+                }
+            }
         }
 
         // 客户端同步摘要字段

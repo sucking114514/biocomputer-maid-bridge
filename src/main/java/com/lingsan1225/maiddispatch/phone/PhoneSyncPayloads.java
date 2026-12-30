@@ -1639,32 +1639,60 @@ public final class PhoneSyncPayloads {
                 String lootHint = res.totalDepositedLoot() > 0
                     ? ("，并自动卸下战利品 " + res.totalDepositedLoot() + " 件")
                     : "";
+                StringBuilder auditSuffix = new StringBuilder();
+                if (res.lostCount() > 0) {
+                    auditSuffix.append("；另有 ").append(res.lostCount())
+                        .append(" 件借出装备未能找回，已记入遗失审计（").append(res.lostDetailsSummary()).append("）");
+                }
+                if (res.unreturnedCount() > 0) {
+                    auditSuffix.append("；另有 ").append(res.unreturnedCount())
+                        .append(" 件借出装备因军械库已满暂留在女仆身上（").append(res.unreturnedDetailsSummary()).append("）");
+                }
                 wishData.pushDirectNotification(
                     playerLevel, sp.getUUID(), stationKey, stationSender,
-                    "已撤回 " + res.recalledCount() + " 名武装支援女仆回站，归还军械库装备 " + res.totalReturnedItems() + " 件" + lootHint + "！",
-                    false
+                    "已撤回 " + res.recalledCount() + " 名武装支援女仆回站，归还军械库装备 " + res.totalReturnedItems() + " 件" + lootHint + auditSuffix + "！",
+                    res.lostCount() > 0 || res.unreturnedCount() > 0
                 );
                 BridgeSounds.playSuccess(sp);
             } else {
                 if (!station.hasWarpDispatchUpgrade()) {
                     wishData.pushDirectNotification(
                         playerLevel, sp.getUUID(), stationKey, stationSender,
-                        "请先在休息站「跃迁支援」页签安装「隙间跃迁升级」以解锁「女仆支援（武装空降）」！", true
+                        "请先在休息站「支援」页签安装「隙间跃迁升级」以解锁「女仆支援（武装空降）」！", true
                     );
                     BridgeSounds.playFail(sp);
                 } else {
                     var res = station.deployCombatSupport(stationLevel, sp, stationKey);
                     if (res.deployedCount() > 0) {
+                        StringBuilder healNote = new StringBuilder();
+                        if (res.recoveredLegacyCount() > 0 && res.lostReleasedCount() > 0) {
+                            healNote.append("，并已回收 ").append(res.recoveredLegacyCount())
+                                .append(" 件、清理遗失 ").append(res.lostReleasedCount()).append(" 件遗留借出装备");
+                        } else if (res.recoveredLegacyCount() > 0) {
+                            healNote.append("，并已回收归还 ").append(res.recoveredLegacyCount()).append(" 件遗留借出装备");
+                        } else if (res.lostReleasedCount() > 0) {
+                            healNote.append("，并已清理 ").append(res.lostReleasedCount()).append(" 件遗失借出装备");
+                        }
+
+                        String msg;
+                        if (res.totalEquippedSlots() > 0) {
+                            msg = "⚔ 女仆支援已空降！共出动 " + res.deployedCount() + " 名武装女仆（军械库换装 "
+                                + res.totalEquippedSlots() + " 项）" + healNote + "，再次点击可一键撤回并归还装备！";
+                        } else {
+                            String reasonText = res.zeroEquipReason().isBlank() ? "军械库暂无可匹配装备" : res.zeroEquipReason();
+                            msg = "⚔ 女仆支援已空降 " + res.deployedCount() + " 名女仆，但未穿戴军械装备（原因："
+                                + reasonText + "）" + healNote + "，再次点击可一键撤回！";
+                        }
                         wishData.pushDirectNotification(
-                            playerLevel, sp.getUUID(), stationKey, stationSender,
-                            "⚔ 女仆支援已空降！共出动 " + res.deployedCount() + " 名武装女仆（军械库换装 " + res.totalEquippedSlots() + " 项），再次点击可一键撤回并归还装备！",
-                            false
+                            playerLevel, sp.getUUID(), stationKey, stationSender, msg, false
                         );
                         BridgeSounds.playSuccess(sp);
                     } else {
+                        String failMsg = res.failureReason().isBlank()
+                            ? "当前没有空闲且在工作时间的入驻女仆可执行武装支援！"
+                            : res.failureReason();
                         wishData.pushDirectNotification(
-                            playerLevel, sp.getUUID(), stationKey, stationSender,
-                            "当前没有空闲且在工作时间的入驻女仆可执行武装支援！", true
+                            playerLevel, sp.getUUID(), stationKey, stationSender, failMsg, true
                         );
                         BridgeSounds.playFail(sp);
                     }

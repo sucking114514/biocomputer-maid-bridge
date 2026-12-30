@@ -18,6 +18,7 @@ import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.components.Button;
 import net.minecraft.client.gui.components.EditBox;
+import net.minecraft.client.gui.components.Tooltip;
 import net.minecraft.client.gui.screens.inventory.AbstractContainerScreen;
 import net.minecraft.client.gui.screens.inventory.InventoryScreen;
 import net.minecraft.client.renderer.Rect2i;
@@ -80,6 +81,10 @@ public class MaidRestStationScreen extends AbstractContainerScreen<MaidRestStati
     private static final int ARMORY_TPL_START_X = 20;
     private static final int ARMORY_TPL_Y = 140;
     private static final int ARMORY_TPL_STEP_X = 38;
+    private static final int LOST_ARMORY_BADGE_X = 220;
+    private static final int LOST_ARMORY_BADGE_Y = 123;
+    private static final int LOST_ARMORY_BADGE_W = 62;
+    private static final int LOST_ARMORY_BADGE_H = 12;
     private static final int IO_HELP_ICON_X = 252;
     private static final int IO_HELP_ICON_Y = 163;
     private static final int IO_HELP_ICON_SIZE = 16;
@@ -184,12 +189,19 @@ public class MaidRestStationScreen extends AbstractContainerScreen<MaidRestStati
             sendAction(Action.SET_NAME, 0, stationNameBox.getValue(), "")
         ).bounds(x + 138, y + 8, 36, 16).build());
 
-        // 告警清除按钮（仅告警时显示）
+        // 告警清除按钮（仅告警时显示，悬停展示告警详情含军械遗失/未还明细）
         AlertState alert = parseAlert(snap.getString("AlertState"));
         if (alert.isAlerting()) {
-            addRenderableWidget(Button.builder(Component.translatable("gui.biocomputer_maid_bridge.clear_alert"), b ->
+            Button clearAlertBtn = Button.builder(Component.translatable("gui.biocomputer_maid_bridge.clear_alert"), b ->
                 sendAction(Action.CLEAR_ALERT, 0, "", "")
-            ).bounds(x + 180, y + 8, 102, 16).build());
+            ).bounds(x + 180, y + 8, 102, 16).build();
+            String alertDetail = snap.getString("AlertDetail");
+            Component alertTypeName = Component.translatable("gui.biocomputer_maid_bridge.alert_type." + alert.getSerializedName());
+            Component tip = alertDetail.isBlank()
+                ? Component.translatable("gui.biocomputer_maid_bridge.clear_alert_tip_simple", alertTypeName)
+                : Component.translatable("gui.biocomputer_maid_bridge.clear_alert_tip_detail", alertTypeName, alertDetail);
+            clearAlertBtn.setTooltip(Tooltip.create(tip));
+            addRenderableWidget(clearAlertBtn);
         }
 
         // 8 个一级标签页排成 2 行 × 4 列（第 1 行：小队 / 队列 / 食物 / 隙间；第 2 行：防误存 / 工厂 / 支援 / 权限）
@@ -762,7 +774,15 @@ public class MaidRestStationScreen extends AbstractContainerScreen<MaidRestStati
             ? Component.translatable("gui.biocomputer_maid_bridge.food_slot_label", foodSlot + 1)
             : Component.translatable("gui.biocomputer_maid_bridge.food_slot_none");
         g.drawString(this.font, foodSlotDesc, x + 16, y + 92, 0xFFCC66, false);
-        g.drawString(this.font, Component.translatable("gui.biocomputer_maid_bridge.canteen_hint"), x + 16, y + 150, 0xC8B898, false);
+        g.drawString(this.font, Component.translatable("gui.biocomputer_maid_bridge.canteen_hint"), x + 16, y + 148, 0xC8B898, false);
+        g.drawWordWrap(
+            this.font,
+            Component.translatable("gui.biocomputer_maid_bridge.canteen_quota_hint", MaidRestStationBlockEntity.CANTEEN_TARGET_PER_MAID),
+            x + 16,
+            y + 161,
+            264,
+            0xA8C89E
+        );
     }
 
     private void renderQueueContent(GuiGraphics g, int x, int y, CompoundTag snap) {
@@ -1070,7 +1090,31 @@ public class MaidRestStationScreen extends AbstractContainerScreen<MaidRestStati
 
         // 6+1 装备幽灵模板槽说明与渲染（按当前战斗模式独立配装）
         Component modeComp = Component.translatable("gui.biocomputer_maid_bridge.support_mode." + mode);
-        g.drawString(this.font, Component.translatable("gui.biocomputer_maid_bridge.armory_tpl_title_mode", modeComp.getString()), x + 16, y + 125, 0xE8D2A4, false);
+        String tplTitle = Component.translatable("gui.biocomputer_maid_bridge.armory_tpl_title_mode", modeComp.getString()).getString();
+        int lostArmoryCount = snap.getInt("LostArmoryCount");
+        if (lostArmoryCount > 0) {
+            int maxTitleW = (LOST_ARMORY_BADGE_X - 4) - 16;
+            if (this.font.width(tplTitle) > maxTitleW) {
+                tplTitle = this.font.plainSubstrByWidth(tplTitle, Math.max(20, maxTitleW - 6)) + "…";
+            }
+        }
+        g.drawString(this.font, tplTitle, x + 16, y + 125, 0xE8D2A4, false);
+
+        if (lostArmoryCount > 0) {
+            int bx = x + LOST_ARMORY_BADGE_X;
+            int by = y + LOST_ARMORY_BADGE_Y;
+            boolean hoverBadge = mouseX >= bx && mouseX < bx + LOST_ARMORY_BADGE_W
+                && mouseY >= by && mouseY < by + LOST_ARMORY_BADGE_H;
+            g.fill(bx, by, bx + LOST_ARMORY_BADGE_W, by + LOST_ARMORY_BADGE_H, hoverBadge ? 0xDD5A2B18 : 0xCC3F2014);
+            g.renderOutline(bx, by, LOST_ARMORY_BADGE_W, LOST_ARMORY_BADGE_H, hoverBadge ? 0xFFFFD54F : 0xFFFF9800);
+            g.drawCenteredString(
+                this.font,
+                Component.translatable("gui.biocomputer_maid_bridge.lost_armory_badge", lostArmoryCount),
+                bx + LOST_ARMORY_BADGE_W / 2,
+                by + 2,
+                0xFFFFCC66
+            );
+        }
         List<ItemStack> templates = parseArmoryTemplates(snap);
         for (int i = 0; i < CombatSupportService.TEMPLATE_SLOT_COUNT; i++) {
             int sx = x + ARMORY_TPL_START_X + i * ARMORY_TPL_STEP_X;
@@ -1152,40 +1196,62 @@ public class MaidRestStationScreen extends AbstractContainerScreen<MaidRestStati
                 }
             }
         } else if (menu.getActiveTab() == MaidRestStationMenu.TAB_WARP_SUPPORT) {
-            List<ItemStack> templates = parseArmoryTemplates(menu.getSnapshot());
-            String mode = getCurrentSupportMode();
-            boolean needsAmmo = CombatSupportService.modeNeedsAmmo(mode);
-            int ammoCount = needsAmmo
-                ? CombatSupportService.clampOrDefaultAmmoCount(mode, menu.getSnapshot().contains("SupportAmmoCount")
-                    ? menu.getSnapshot().getInt("SupportAmmoCount")
-                    : CombatSupportService.defaultAmmoCountForMode(mode))
-                : 0;
-            for (int i = 0; i < CombatSupportService.TEMPLATE_SLOT_COUNT; i++) {
-                Rect2i area = getArmoryTemplateArea(i);
-                if (mouseX >= area.getX() && mouseX < area.getX() + area.getWidth()
-                    && mouseY >= area.getY() && mouseY < area.getY() + area.getHeight()) {
-                    ItemStack st = i < templates.size() ? templates.get(i) : ItemStack.EMPTY;
+            CompoundTag snap = menu.getSnapshot();
+            int lostArmoryCount = snap.getInt("LostArmoryCount");
+            boolean renderedLostTip = false;
+            if (lostArmoryCount > 0) {
+                int bx = this.leftPos + LOST_ARMORY_BADGE_X;
+                int by = this.topPos + LOST_ARMORY_BADGE_Y;
+                if (mouseX >= bx && mouseX < bx + LOST_ARMORY_BADGE_W
+                    && mouseY >= by && mouseY < by + LOST_ARMORY_BADGE_H) {
                     List<Component> tips = new ArrayList<>();
-                    if (i == CombatSupportService.SLOT_AMMO && !needsAmmo) {
-                        tips.add(Component.literal("§7当前攻击模式无需配置弹药"));
-                    } else {
-                        if (!st.isEmpty()) {
-                            tips.add(Component.literal("§e" + CombatSupportService.slotDisplayName(i) + "：§f" + st.getHoverName().getString()));
-                        } else {
-                            tips.add(Component.literal("§e" + CombatSupportService.slotDisplayName(i) + "：§7自动从军械库匹配"));
-                        }
-                        if (i == CombatSupportService.SLOT_AMMO) {
-                            tips.add(Component.literal("§a每人携带数量：" + ammoCount + " 发"));
-                            tips.add(Component.literal("§7滚轮调整 ±16（Shift 滚轮 ±64，库存不足时自动均分）"));
-                        } else {
-                            tips.add(Component.literal("§7左键/JEI拖入指定 · 右键清空恢复自动兜底"));
-                        }
+                    tips.add(Component.translatable("gui.biocomputer_maid_bridge.lost_armory_tip.title", lostArmoryCount));
+                    ListTag summary = snap.getList("LostArmorySummary", Tag.TAG_STRING);
+                    for (int i = 0; i < summary.size(); i++) {
+                        tips.add(Component.literal("§7· §f" + summary.getString(i)));
                     }
+                    tips.add(Component.translatable("gui.biocomputer_maid_bridge.lost_armory_tip.note"));
                     g.renderTooltip(this.font, tips, java.util.Optional.empty(), mouseX, mouseY);
-                    break;
+                    renderedLostTip = true;
+                }
+            }
+            if (!renderedLostTip) {
+                List<ItemStack> templates = parseArmoryTemplates(snap);
+                String mode = getCurrentSupportMode();
+                boolean needsAmmo = CombatSupportService.modeNeedsAmmo(mode);
+                int ammoCount = needsAmmo
+                    ? CombatSupportService.clampOrDefaultAmmoCount(mode, snap.contains("SupportAmmoCount")
+                        ? snap.getInt("SupportAmmoCount")
+                        : CombatSupportService.defaultAmmoCountForMode(mode))
+                    : 0;
+                for (int i = 0; i < CombatSupportService.TEMPLATE_SLOT_COUNT; i++) {
+                    Rect2i area = getArmoryTemplateArea(i);
+                    if (mouseX >= area.getX() && mouseX < area.getX() + area.getWidth()
+                        && mouseY >= area.getY() && mouseY < area.getY() + area.getHeight()) {
+                        ItemStack st = i < templates.size() ? templates.get(i) : ItemStack.EMPTY;
+                        List<Component> tips = new ArrayList<>();
+                        if (i == CombatSupportService.SLOT_AMMO && !needsAmmo) {
+                            tips.add(Component.literal("§7当前攻击模式无需配置弹药"));
+                        } else {
+                            if (!st.isEmpty()) {
+                                tips.add(Component.literal("§e" + CombatSupportService.slotDisplayName(i) + "：§f" + st.getHoverName().getString()));
+                            } else {
+                                tips.add(Component.literal("§e" + CombatSupportService.slotDisplayName(i) + "：§7自动从军械库匹配"));
+                            }
+                            if (i == CombatSupportService.SLOT_AMMO) {
+                                tips.add(Component.literal("§a每人携带数量：" + ammoCount + " 发"));
+                                tips.add(Component.literal("§7滚轮调整 ±16（Shift 滚轮 ±64，库存不足时自动均分）"));
+                            } else {
+                                tips.add(Component.literal("§7左键/JEI拖入指定 · 右键清空恢复自动兜底"));
+                            }
+                        }
+                        g.renderTooltip(this.font, tips, java.util.Optional.empty(), mouseX, mouseY);
+                        break;
+                    }
                 }
             }
         } else if (menu.getActiveTab() == MaidRestStationMenu.TAB_FILTER) {
+            boolean renderedTip = false;
             List<ItemStack> filterTpls = parseFilterTemplates(menu.getSnapshot());
             for (int i = 0; i < MaidRestStationBlockEntity.FILTER_SLOT_COUNT; i++) {
                 Rect2i area = getFilterTemplateArea(i);
@@ -1194,8 +1260,25 @@ public class MaidRestStationScreen extends AbstractContainerScreen<MaidRestStati
                     ItemStack st = i < filterTpls.size() ? filterTpls.get(i) : ItemStack.EMPTY;
                     if (!st.isEmpty()) {
                         g.renderTooltip(this.font, st, mouseX, mouseY);
+                        renderedTip = true;
                     }
                     break;
+                }
+            }
+            if (!renderedTip) {
+                CompoundTag snap = menu.getSnapshot();
+                int foodSlot = snap.contains("FoodSlotIndex") ? snap.getInt("FoodSlotIndex") : 0;
+                if (foodSlot >= 0 && foodSlot < 36) {
+                    int fx = this.leftPos + MATRIX_X + (foodSlot % 6) * CELL_SIZE;
+                    int fy = this.topPos + MATRIX_Y + (foodSlot / 6) * CELL_SIZE;
+                    if (mouseX >= fx && mouseX < fx + CELL_SIZE - 1 && mouseY >= fy && mouseY < fy + CELL_SIZE - 1) {
+                        List<Component> tips = List.of(
+                            Component.translatable("gui.biocomputer_maid_bridge.food_slot_tip.title", foodSlot + 1),
+                            Component.translatable("gui.biocomputer_maid_bridge.food_slot_tip.quota", MaidRestStationBlockEntity.CANTEEN_TARGET_PER_MAID),
+                            Component.translatable("gui.biocomputer_maid_bridge.food_slot_tip.reclaim")
+                        );
+                        g.renderTooltip(this.font, tips, java.util.Optional.empty(), mouseX, mouseY);
+                    }
                 }
             }
         }

@@ -40,6 +40,8 @@ public final class AiClientConfig {
 
     public static final ModConfigSpec SPEC;
 
+    public static final ModConfigSpec.BooleanValue ENABLE_UPDATE_NOTIFICATION;
+
     public static final ModConfigSpec.ConfigValue<String> BASE_URL;
     public static final ModConfigSpec.ConfigValue<String> API_KEY;
     public static final ModConfigSpec.ConfigValue<String> MODEL;
@@ -48,6 +50,13 @@ public final class AiClientConfig {
 
     static {
         ModConfigSpec.Builder b = new ModConfigSpec.Builder();
+        ENABLE_UPDATE_NOTIFICATION = b
+            .comment(
+                "Whether to remind the player in chat when a new version is available on first join (modpack authors can set false to disable).",
+                "是否在首次进入世界时于聊天栏提醒新版本可用（整合包作者可设为 false 关闭）"
+            )
+            .define("enableUpdateNotification", true);
+
         b.comment(
             "Progravity OS AI Assistant Client Config (LOCAL ONLY)",
             "API Key is stored in your OS user-private directory (never inside config/) and is NEVER sent to the server, saved in world data, or logged."
@@ -239,6 +248,14 @@ public final class AiClientConfig {
             // Windows / 非 POSIX 文件系统忽略
         } catch (Exception ignored) {
             // 权限调整失败不阻断读写
+        }
+    }
+
+    public static boolean isUpdateNotificationEnabled() {
+        try {
+            return ENABLE_UPDATE_NOTIFICATION.get();
+        } catch (IllegalStateException ignored) {
+            return true;
         }
     }
 
