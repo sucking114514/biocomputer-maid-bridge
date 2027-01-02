@@ -22,7 +22,7 @@
     {
       "type": "patchouli:text",
       "title": "Tips & Pitfalls",
-      "text": "$(warn)Common Pitfalls:$()$(br)$(li)Can't pick Terminal task? Enable $(hl)Home Mode$() first! Switch tasks to unlock Home Mode later.$(br)$(li)Stuck 'Off-Duty' at night? Set the maid's schedule to ALL-DAY.$(br)$(li)Next: $(l:ch02_progravity_phone/01_phone_basics)Progravity OS Phone$(/l)."
+      "text": "$(warn)Common Pitfalls:$()$(br)$(li)Can't pick Rest Station Dispatch? Enable $(hl)Home Mode$() first! Switch tasks to unlock Home Mode later.$(br)$(li)Stuck 'Off-Duty' at night? Set the maid's schedule to ALL-DAY.$(br)$(li)Next: $(l:ch02_progravity_phone/01_phone_basics)Progravity OS Phone$(/l)."
     }
   ]
 }

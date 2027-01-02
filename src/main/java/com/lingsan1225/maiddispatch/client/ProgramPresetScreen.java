@@ -1,6 +1,7 @@
 package com.lingsan1225.maiddispatch.client;
 
 import com.lingsan1225.maiddispatch.phone.PhoneSyncPayloads;
+import com.lingsan1225.maiddispatch.phone.ProgramPresetData;
 import com.nobodiiiii.createbiotech.content.biocomputing.ComputerProgramMenu;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphics;
@@ -28,7 +29,7 @@ public class ProgramPresetScreen extends Screen {
     private int panelWidth;
     private int panelHeight;
     private int scroll = 0;
-    private String feedback = "";
+    private Component feedback = Component.empty();
 
     private EditBox nameInput;
     private EditBox descInput;
@@ -69,12 +70,12 @@ public class ProgramPresetScreen extends Screen {
             int wBtn = 76;
             int wDesc = panelWidth - 16 - wName - wBtn - 8;
 
-            this.nameInput = new EditBox(this.font, panelLeft + 8, listTop, wName, 16, Component.literal("Name"));
+            this.nameInput = new EditBox(this.font, panelLeft + 8, listTop, wName, 16, Component.translatable("gui.biocomputer_maid_bridge.preset_name_label"));
             this.nameInput.setMaxLength(32);
             this.nameInput.setHint(Component.translatable("gui.biocomputer_maid_bridge.preset_name_hint"));
             this.addRenderableWidget(this.nameInput);
 
-            this.descInput = new EditBox(this.font, panelLeft + 8 + wName + 4, listTop, Math.max(50, wDesc), 16, Component.literal("Desc"));
+            this.descInput = new EditBox(this.font, panelLeft + 8 + wName + 4, listTop, Math.max(50, wDesc), 16, Component.translatable("gui.biocomputer_maid_bridge.preset_desc_label"));
             this.descInput.setMaxLength(64);
             this.descInput.setHint(Component.translatable("gui.biocomputer_maid_bridge.preset_desc_hint"));
             this.addRenderableWidget(this.descInput);
@@ -106,12 +107,12 @@ public class ProgramPresetScreen extends Screen {
 
             if (!meta.builtIn()) {
                 this.addRenderableWidget(Button.builder(
-                    Component.literal("删"),
+                    Component.translatable("gui.biocomputer_maid_bridge.preset_delete"),
                     b -> PacketDistributor.sendToServer(new PhoneSyncPayloads.PresetActionPayload(
                         PhoneSyncPayloads.PresetAction.DELETE_PRESET, meta.name(), ""
                     ))
-                ).bounds(rx - 22, ry + 5, 20, 16).build());
-                rx -= 25;
+                ).bounds(rx - 26, ry + 5, 24, 16).build());
+                rx -= 29;
             }
 
             if (computerMenu != null) {
@@ -125,8 +126,8 @@ public class ProgramPresetScreen extends Screen {
         }
     }
 
-    public void onServerUpdate(String feedback) {
-        if (feedback != null && !feedback.isBlank()) {
+    public void onServerUpdate(@Nullable Component feedback) {
+        if (feedback != null && !feedback.getString().isBlank()) {
             this.feedback = feedback;
         }
         rebuildControls();
@@ -170,10 +171,22 @@ public class ProgramPresetScreen extends Screen {
                 PhoneClientHandlers.PresetMeta meta = list.get(i + scroll);
                 int ry = listTop + i * rowH;
                 gg.fill(panelLeft + 10, ry + 2, panelLeft + panelWidth - 10, ry + rowH - 2, 0xFF1B2331);
-                String tag = meta.builtIn() ? "§6[官方] " : "§b[自建] ";
-                gg.drawString(this.font, tag + "§f" + meta.name(), panelLeft + 14, ry + 5, 0xFFFFFFFF, false);
-                String sub = meta.description().isBlank() ? ("作者: " + meta.author()) : meta.description();
-                int maxSubW = panelWidth - 110;
+                int buttonsW = (!meta.builtIn() ? 29 : 0) + (computerMenu != null ? 41 : 0);
+                int maxRowTextW = Math.max(40, panelWidth - 28 - buttonsW);
+                String tag = Component.translatable(meta.builtIn()
+                    ? "gui.biocomputer_maid_bridge.preset_tag_builtin"
+                    : "gui.biocomputer_maid_bridge.preset_tag_custom").getString();
+                String displayName = ProgramPresetData.displayNameComponent(meta.name()).getString();
+                String titleLine = tag + "§f" + displayName;
+                if (this.font.width(titleLine) > maxRowTextW) {
+                    titleLine = this.font.plainSubstrByWidth(titleLine, maxRowTextW - 6) + "…";
+                }
+                gg.drawString(this.font, titleLine, panelLeft + 14, ry + 5, 0xFFFFFFFF, false);
+                String descText = ProgramPresetData.displayDescComponent(meta.description()).getString();
+                String sub = descText.isBlank()
+                    ? Component.translatable("gui.biocomputer_maid_bridge.preset_author", meta.author()).getString()
+                    : descText;
+                int maxSubW = Math.min(panelWidth - 114, maxRowTextW);
                 if (this.font.width(sub) > maxSubW) {
                     sub = this.font.plainSubstrByWidth(sub, maxSubW - 8) + "…";
                 }
@@ -182,10 +195,20 @@ public class ProgramPresetScreen extends Screen {
         }
 
         // 底部状态提示
-        if (!feedback.isBlank()) {
-            gg.drawString(this.font, "§a" + feedback, panelLeft + 10, panelTop + panelHeight - 16, 0xFF7CE8A0, false);
+        String feedbackText = feedback == null ? "" : feedback.getString();
+        if (!feedbackText.isBlank()) {
+            int maxFooterW = panelWidth - 20;
+            if (this.font.width(feedbackText) > maxFooterW) {
+                feedbackText = this.font.plainSubstrByWidth(feedbackText, maxFooterW - 6) + "…";
+            }
+            gg.drawString(this.font, feedbackText, panelLeft + 10, panelTop + panelHeight - 16, 0xFF7CE8A0, false);
         } else if (computerMenu == null) {
-            gg.drawString(this.font, "§7提示：打开能工智人编程界面点击右上角「预设库」即可保存或加载", panelLeft + 10, panelTop + panelHeight - 16, 0xFF8A96AA, false);
+            String footer = Component.translatable("gui.biocomputer_maid_bridge.preset_footer_hint").getString();
+            int maxFooterW = panelWidth - 20;
+            if (this.font.width(footer) > maxFooterW) {
+                footer = this.font.plainSubstrByWidth(footer, maxFooterW - 6) + "…";
+            }
+            gg.drawString(this.font, footer, panelLeft + 10, panelTop + panelHeight - 16, 0xFF8A96AA, false);
         }
     }
 

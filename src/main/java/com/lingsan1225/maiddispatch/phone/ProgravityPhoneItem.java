@@ -36,6 +36,8 @@ import org.jetbrains.annotations.Nullable;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 /**
  * 许愿终端（Progravity OS）：
@@ -47,6 +49,11 @@ import java.util.Map;
  */
 public class ProgravityPhoneItem extends Item {
     public static final int MAX_CONTACT_ALIAS_LENGTH = 32;
+    /** 默认联系人别名 ASCII 规范前缀（展示层按客户端语言翻译） */
+    public static final String DEFAULT_STATION_ALIAS_PREFIX = "station#";
+    public static final String DEFAULT_BIOCOMPUTER_ALIAS_PREFIX = "biocomputer#";
+    private static final Pattern DEFAULT_STATION_ALIAS_PATTERN = Pattern.compile("^station#(\\d+)$");
+    private static final Pattern DEFAULT_BIOCOMPUTER_ALIAS_PATTERN = Pattern.compile("^biocomputer#(\\d+)$");
 
     private static final String TAG_ROOT = "ProgravityOS";
     private static final String TAG_CONTACTS = "Contacts";
@@ -195,7 +202,7 @@ public class ProgravityPhoneItem extends Item {
                 BridgeSounds.playSuccess(sp);
                 sp.displayClientMessage(Component.translatable(
                     added ? "message.biocomputer_maid_bridge.phone_station_added" : "message.biocomputer_maid_bridge.phone_station_selected",
-                    station.getStationName(),
+                    StationNames.displayComponent(station.getStationName()),
                     stationMasterPos.getX() + "," + stationMasterPos.getY() + "," + stationMasterPos.getZ()
                 ), true);
                 PhoneSyncPayloads.sendFullPhoneSnapshot(sp, false);
@@ -357,7 +364,9 @@ public class ProgravityPhoneItem extends Item {
             else biocomputerSeq++;
             String alias = ct.getString("Alias");
             if (alias.isBlank()) {
-                alias = (kind == ContactKind.STATION ? ("女仆休息站 #" + stationSeq) : ("能工智人 #" + biocomputerSeq));
+                alias = (kind == ContactKind.STATION
+                    ? (DEFAULT_STATION_ALIAS_PREFIX + stationSeq)
+                    : (DEFAULT_BIOCOMPUTER_ALIAS_PREFIX + biocomputerSeq));
             }
             out.add(new ContactEntry(dim, pos, alias, kind));
         }
@@ -388,6 +397,43 @@ public class ProgravityPhoneItem extends Item {
             trimmed = trimmed.substring(0, MAX_CONTACT_ALIAS_LENGTH);
         }
         return trimmed;
+    }
+
+    public static boolean isDefaultAliasToken(@Nullable ContactKind kind, @Nullable String rawAlias) {
+        if (rawAlias == null || rawAlias.isBlank()) return false;
+        String trimmed = rawAlias.trim();
+        return kind == ContactKind.STATION
+            ? DEFAULT_STATION_ALIAS_PATTERN.matcher(trimmed).matches()
+            : DEFAULT_BIOCOMPUTER_ALIAS_PATTERN.matcher(trimmed).matches();
+    }
+
+    /**
+     * 将存储的联系人别名转换为面向玩家的本地化组件：
+     * - ASCII 规范 token（station#N / biocomputer#N）映射为对应翻译键；
+     * - 休息站名称复用 {@link StationNames#displayComponent(String)} 处理规范默认站名；
+     * - 历史自定义别名原样保留。
+     */
+    public static Component displayAliasComponent(@Nullable ContactKind kind, @Nullable String rawAlias) {
+        if (rawAlias == null || rawAlias.isBlank()) {
+            return Component.empty();
+        }
+        String trimmed = rawAlias.trim();
+        if (kind == ContactKind.STATION) {
+            Matcher m = DEFAULT_STATION_ALIAS_PATTERN.matcher(trimmed);
+            if (m.matches()) {
+                return Component.translatable("gui.biocomputer_maid_bridge.phone.default_alias.station", m.group(1));
+            }
+            return StationNames.displayComponent(trimmed);
+        }
+        Matcher m = DEFAULT_BIOCOMPUTER_ALIAS_PATTERN.matcher(trimmed);
+        if (m.matches()) {
+            return Component.translatable("gui.biocomputer_maid_bridge.phone.default_alias.biocomputer", m.group(1));
+        }
+        return Component.literal(trimmed);
+    }
+
+    public static String displayAliasString(@Nullable ContactKind kind, @Nullable String rawAlias) {
+        return displayAliasComponent(kind, rawAlias).getString();
     }
 
     public static boolean addOrSelectContact(
@@ -429,7 +475,9 @@ public class ProgravityPhoneItem extends Item {
 
         String alias = sanitizeAlias(preferredAlias);
         if (alias.isBlank()) {
-            String prefix = resolvedKind == ContactKind.STATION ? "女仆休息站 #" : "能工智人 #";
+            String prefix = resolvedKind == ContactKind.STATION
+                ? DEFAULT_STATION_ALIAS_PREFIX
+                : DEFAULT_BIOCOMPUTER_ALIAS_PREFIX;
             java.util.Set<String> usedAliases = new java.util.HashSet<>();
             for (int i = 0; i < list.size(); i++) {
                 CompoundTag ct = list.getCompound(i);

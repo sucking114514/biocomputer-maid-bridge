@@ -1,11 +1,12 @@
 {
   "homepage": "https://www.curseforge.com/minecraft/mc-mods/maid-dispatch-hub",
   "1.21.1": {
-    "2.1.1": "修复 FakePlayer 事件隔离",
-    "2.1.2": "修复跨维度满包卸货与女仆背包/支援模式问题，并新增内置版本更新提示"
+    "2.1.1": "Fixed FakePlayer event isolation.",
+    "2.1.2": "Fixed cross-dimensional full-bag unloading, maid inventory/support mode issues, and added built-in update notification.",
+    "2.1.3": "Completed full English (en_us) localization across client UI, server notifications, Patchouli guidebook, and AI assistant replies, with Maid Rest Station layout/scrolling overflow fixes."
   },
   "promos": {
-    "1.21.1-latest": "2.1.2",
-    "1.21.1-recommended": "2.1.2"
+    "1.21.1-latest": "2.1.3",
+    "1.21.1-recommended": "2.1.3"
   }
 }

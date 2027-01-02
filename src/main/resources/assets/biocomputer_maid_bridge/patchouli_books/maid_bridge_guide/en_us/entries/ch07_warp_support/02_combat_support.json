@@ -26,7 +26,7 @@
     {
       "type": "patchouli:text",
       "title": "How to Use",
-      "text": "$(sec)Prep:$()$(br)1. Put weapons/armor/ammo in a barrel, bind Wireless I/O with tag 'armory'.$(br)2. In Support tab, slot Warp Upgrade, enter 'armory', pick size & mode.$(br2)$(sec)In Combat:$() Tap $(hl)Combat Support$() on your phone to drop; tap $(warn)Withdraw Support$() when done!"
+      "text": "$(sec)Prep:$()$(br)1. Put weapons/armor/ammo in a barrel, bind a Wireless IO with tag 'Armory'.$(br)2. In the Support tab, slot a Warp Dispatch Upgrade, enter 'Armory', pick size & mode.$(br2)$(sec)In Combat:$() Tap $(hl)Combat Support$() on your phone to drop; tap $(warn)Withdraw Support$() when done!"
     },
     {
       "type": "patchouli:text",

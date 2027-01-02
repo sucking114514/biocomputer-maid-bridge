@@ -7,12 +7,15 @@ import com.lingsan1225.maiddispatch.compat.biotech.BiotechCompat;
 import com.lingsan1225.maiddispatch.compat.create.CreateCompat;
 import com.lingsan1225.maiddispatch.data.OrderTracker;
 import com.lingsan1225.maiddispatch.data.StationTaskOrder;
+import com.lingsan1225.maiddispatch.maid.BackpackCourierBinding;
+import com.lingsan1225.maiddispatch.maid.StandardIoTag;
 import com.lingsan1225.maiddispatch.maid.StationWarpHelper;
 import com.lingsan1225.maiddispatch.maid.WirelessIORouter;
 import com.lingsan1225.maiddispatch.maid.jobs.ChunkMiningJob;
 import com.lingsan1225.maiddispatch.maid.jobs.CourierSortJob;
 import com.lingsan1225.maiddispatch.util.BridgeSounds;
 import com.lingsan1225.maiddispatch.workspace.WorkspaceBox;
+import net.minecraft.ChatFormatting;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.nbt.CompoundTag;
@@ -20,7 +23,10 @@ import net.minecraft.nbt.ListTag;
 import net.minecraft.nbt.NbtIo;
 import net.minecraft.nbt.Tag;
 import net.minecraft.network.FriendlyByteBuf;
+import net.minecraft.network.RegistryFriendlyByteBuf;
 import net.minecraft.network.chat.Component;
+import net.minecraft.network.chat.ComponentSerialization;
+import net.minecraft.network.chat.MutableComponent;
 import net.minecraft.network.codec.StreamCodec;
 import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
 import net.minecraft.resources.ResourceKey;
@@ -202,6 +208,10 @@ public final class PhoneSyncPayloads {
 
         public String displayName() {
             return displayName;
+        }
+
+        public Component displayComponent() {
+            return Component.translatable("gui.biocomputer_maid_bridge.station_cmd." + name().toLowerCase(Locale.ROOT));
         }
 
         public boolean isDestructive() {
@@ -465,18 +475,19 @@ public final class PhoneSyncPayloads {
     }
 
     /** S2C：下发程序预设列表与操作反馈 */
-    public record PresetListPayload(CompoundTag listTag, String feedback) implements CustomPacketPayload {
+    public record PresetListPayload(CompoundTag listTag, Component feedback) implements CustomPacketPayload {
         public static final Type<PresetListPayload> TYPE = new Type<>(
             ResourceLocation.fromNamespaceAndPath(BiocomputerMaidBridge.MOD_ID, "preset_list")
         );
-        public static final StreamCodec<FriendlyByteBuf, PresetListPayload> STREAM_CODEC = StreamCodec.of(
+        public static final StreamCodec<RegistryFriendlyByteBuf, PresetListPayload> STREAM_CODEC = StreamCodec.of(
             (buf, p) -> {
-                buf.writeNbt(p.listTag());
-                buf.writeUtf(p.feedback() == null ? "" : p.feedback(), 128);
+                buf.writeNbt(p.listTag() == null ? new CompoundTag() : p.listTag());
+                ComponentSerialization.STREAM_CODEC.encode(buf, p.feedback() == null ? Component.empty() : p.feedback());
             },
             buf -> {
                 CompoundTag tag = buf.readNbt();
-                return new PresetListPayload(tag == null ? new CompoundTag() : tag, buf.readUtf(128));
+                Component fb = ComponentSerialization.STREAM_CODEC.decode(buf);
+                return new PresetListPayload(tag == null ? new CompoundTag() : tag, fb);
             }
         );
 
@@ -736,21 +747,21 @@ public final class PhoneSyncPayloads {
     }
 
     /** S2C：Phase 4 下发 AI 上下文快照（最大 128KB，仅包含公开目录 Schema 与运行态，不含任何密钥） */
-    public record AiContextSnapshotPayload(String contactKey, boolean ok, String errorMsg, String contextJson) implements CustomPacketPayload {
+    public record AiContextSnapshotPayload(String contactKey, boolean ok, Component errorMsg, String contextJson) implements CustomPacketPayload {
         public static final Type<AiContextSnapshotPayload> TYPE = new Type<>(
             ResourceLocation.fromNamespaceAndPath(BiocomputerMaidBridge.MOD_ID, "ai_context_snapshot")
         );
-        public static final StreamCodec<FriendlyByteBuf, AiContextSnapshotPayload> STREAM_CODEC = StreamCodec.of(
+        public static final StreamCodec<RegistryFriendlyByteBuf, AiContextSnapshotPayload> STREAM_CODEC = StreamCodec.of(
             (buf, p) -> {
                 buf.writeUtf(truncateForPacket(p.contactKey(), 128), 128);
                 buf.writeBoolean(p.ok());
-                buf.writeUtf(truncateForPacket(p.errorMsg(), 256), 256);
+                ComponentSerialization.STREAM_CODEC.encode(buf, p.errorMsg() == null ? Component.empty() : p.errorMsg());
                 buf.writeUtf(truncateForPacket(p.contextJson(), 131072), 131072);
             },
             buf -> new AiContextSnapshotPayload(
                 buf.readUtf(128),
                 buf.readBoolean(),
-                buf.readUtf(256),
+                ComponentSerialization.STREAM_CODEC.decode(buf),
                 buf.readUtf(131072)
             )
         );
@@ -796,22 +807,22 @@ public final class PhoneSyncPayloads {
     }
 
     /** S2C：Phase 4 返回 AI 程序写入/启动/存预设/回滚的权威执行结果 */
-    public record AiApplyResultPayload(String contactKey, boolean ok, String message, boolean hasBackup, boolean clearDraft) implements CustomPacketPayload {
+    public record AiApplyResultPayload(String contactKey, boolean ok, Component message, boolean hasBackup, boolean clearDraft) implements CustomPacketPayload {
         public static final Type<AiApplyResultPayload> TYPE = new Type<>(
             ResourceLocation.fromNamespaceAndPath(BiocomputerMaidBridge.MOD_ID, "ai_apply_result")
         );
-        public static final StreamCodec<FriendlyByteBuf, AiApplyResultPayload> STREAM_CODEC = StreamCodec.of(
+        public static final StreamCodec<RegistryFriendlyByteBuf, AiApplyResultPayload> STREAM_CODEC = StreamCodec.of(
             (buf, p) -> {
                 buf.writeUtf(truncateForPacket(p.contactKey(), 128), 128);
                 buf.writeBoolean(p.ok());
-                buf.writeUtf(truncateForPacket(p.message(), 256), 256);
+                ComponentSerialization.STREAM_CODEC.encode(buf, p.message() == null ? Component.empty() : p.message());
                 buf.writeBoolean(p.hasBackup());
                 buf.writeBoolean(p.clearDraft());
             },
             buf -> new AiApplyResultPayload(
                 buf.readUtf(128),
                 buf.readBoolean(),
-                buf.readUtf(256),
+                ComponentSerialization.STREAM_CODEC.decode(buf),
                 buf.readBoolean(),
                 buf.readBoolean()
             )
@@ -1133,8 +1144,8 @@ public final class PhoneSyncPayloads {
                 if (mapped == null) {
                     PhoneWishData.get(level).recordPlayerChat(level, sp.getUUID(), compKey, sp.getGameProfile().getName(), wishName, "");
                     PhoneWishData.get(level).pushDirectNotification(
-                        level, sp.getUUID(), compKey, "休息站直连",
-                        "请直接点击下方分类抽屉指令（工程/制造/后勤/战术）下发即时任务！", true
+                        level, sp.getUUID(), compKey, StationMessages.directStationSender(),
+                        Component.translatable("message.biocomputer_maid_bridge.direct.use_drawer_hint"), true
                     );
                     sendFullPhoneSnapshot(sp, false);
                     return;
@@ -1258,26 +1269,32 @@ public final class PhoneSyncPayloads {
             MaidRestStationBlockEntity station = StationWarpHelper.resolveStation(sp.server, parsed.dimension(), parsed.pos(), true);
             PhoneWishData wishData = PhoneWishData.get(playerLevel);
             if (stationLevel == null || station == null) {
-                wishData.pushDirectNotification(playerLevel, sp.getUUID(), stationKey, "休息站直连", "目标女仆休息站区块未加载或已拆除！", true);
+                wishData.pushDirectNotification(
+                    playerLevel, sp.getUUID(), stationKey, StationMessages.directStationSender(),
+                    Component.translatable("message.biocomputer_maid_bridge.direct.station_unloaded"), true
+                );
                 BridgeSounds.playFail(sp);
                 sendFullPhoneSnapshot(sp, false);
                 return;
             }
+            Component stationSender = StationMessages.stationSender(station.getStationName());
             if (!station.canOperatorAccess(sp.getUUID())) {
-                wishData.pushDirectNotification(playerLevel, sp.getUUID(), stationKey, "【" + station.getStationName() + "】", "你不在该女仆休息站的访问许可名单内！", true);
+                wishData.pushDirectNotification(
+                    playerLevel, sp.getUUID(), stationKey, stationSender,
+                    Component.translatable("message.biocomputer_maid_bridge.no_permission"), true
+                );
                 BridgeSounds.playFail(sp);
                 sendFullPhoneSnapshot(sp, false);
                 return;
             }
 
-            String stationSender = "【" + station.getStationName() + "】";
             boolean sameDim = stationLevel.dimension().equals(playerLevel.dimension());
             boolean farSameDim = sameDim && sp.blockPosition().distSqr(station.getBlockPos()) > StationWarpHelper.WALK_MAX_DISTANCE_SQR;
             boolean anyNeedsSameDim = steps.stream().anyMatch(s -> s.command().requiresSameDimension());
             if (anyNeedsSameDim && (!sameDim || farSameDim) && !station.hasWarpDispatchUpgrade()) {
-                String reason = !sameDim
-                    ? "休息站与你当前不在同一维度，请在休息站「支援」页签安装「隙间跃迁升级」后再执行跨维调度！"
-                    : "目标距离休息站超过 80 格，请在休息站「支援」页签安装「隙间跃迁升级」以解锁超远距跃迁部署！";
+                Component reason = Component.translatable(!sameDim
+                    ? "message.biocomputer_maid_bridge.direct.need_warp_dim"
+                    : "message.biocomputer_maid_bridge.direct.need_warp_distance");
                 wishData.pushDirectNotification(playerLevel, sp.getUUID(), stationKey, stationSender, reason, true);
                 BridgeSounds.playFail(sp);
                 sendFullPhoneSnapshot(sp, false);
@@ -1314,7 +1331,7 @@ public final class PhoneSyncPayloads {
             if (anyNeedsWorldModify && !canPlayerModifyTargetArea(playerLevel, sp, targetPos, boxMin, boxMax)) {
                 wishData.pushDirectNotification(
                     playerLevel, sp.getUUID(), stationKey, stationSender,
-                    "你对目标区域缺少方块交互/修改权限（受出生点或领地保护），已拦截本次 AI 方案！", true
+                    Component.translatable("message.biocomputer_maid_bridge.serial.no_area_permission"), true
                 );
                 BridgeSounds.playFail(sp);
                 sendFullPhoneSnapshot(sp, false);
@@ -1338,7 +1355,11 @@ public final class PhoneSyncPayloads {
                     if (s.command() == StationCommand.RECALL_ALL || s.command() == StationCommand.COMBAT_SUPPORT) {
                         wishData.pushDirectNotification(
                             playerLevel, sp.getUUID(), stationKey, stationSender,
-                            "多步串行方案不能混入「" + s.command().displayName() + "」即时控制指令，请点击「修改方案」拆分或单独执行！", true
+                            Component.translatable(
+                                "message.biocomputer_maid_bridge.serial.instant_cmd_not_allowed",
+                                s.command().displayComponent()
+                            ),
+                            true
                         );
                         BridgeSounds.playFail(sp);
                         sendFullPhoneSnapshot(sp, false);
@@ -1350,7 +1371,7 @@ public final class PhoneSyncPayloads {
             long now = stationLevel.getGameTime();
             UUID prevBatchId = null;
             int enqueued = 0;
-            List<String> stepLabels = new ArrayList<>();
+            List<Component> stepLabels = new ArrayList<>();
 
             for (SerialStepSpec step : steps) {
                 StationCommand cmd = step.command();
@@ -1397,7 +1418,7 @@ public final class PhoneSyncPayloads {
                         }
                         if (res.effectiveBatchId() != null) prevBatchId = res.effectiveBatchId();
                         enqueued++;
-                        stepLabels.add(cmd.displayName());
+                        stepLabels.add(cmd.displayComponent());
                     } else {
                         CreateCompat.cleanupSchematicSession(playerLevel, session.jobId());
                         OrderTracker.markWorkerDone(schBatch, OrderTracker.STATUS_RECALLED);
@@ -1427,7 +1448,10 @@ public final class PhoneSyncPayloads {
                     if (!range.withinLimit()) {
                         wishData.pushDirectNotification(
                             playerLevel, sp.getUUID(), stationKey, stationSender,
-                            "选区跨越 " + range.spanX() + "×" + range.spanZ() + " 区块，区块挖矿单次最多支持 2×2（4 个）区块，已跳过该步骤！",
+                            Component.translatable(
+                                "message.biocomputer_maid_bridge.serial.mining_chunk_limit",
+                                range.spanX(), range.spanZ()
+                            ),
                             true
                         );
                         continue;
@@ -1435,7 +1459,7 @@ public final class PhoneSyncPayloads {
                     if (!canPlayerModifyMiningChunks(playerLevel, sp, range, targetPos.getY())) {
                         wishData.pushDirectNotification(
                             playerLevel, sp.getUUID(), stationKey, stationSender,
-                            "你对目标挖矿区块缺少方块交互权限（受出生点或领地保护），已拦截区块采矿步骤！",
+                            Component.translatable("message.biocomputer_maid_bridge.serial.mining_no_permission"),
                             true
                         );
                         continue;
@@ -1463,9 +1487,11 @@ public final class PhoneSyncPayloads {
                         prevBatchId = res.effectiveBatchId();
                     }
                     enqueued++;
-                    String label = cmd.displayName();
+                    Component label = cmd.displayComponent();
                     if (cmd == StationCommand.FARM_SETUP && extraArg.toLowerCase(Locale.ROOT).contains("irrigate")) {
-                        label += "(含中心水源)";
+                        label = Component.empty()
+                            .append(label)
+                            .append(Component.translatable("gui.biocomputer_maid_bridge.ai.action_irrigate_suffix"));
                     }
                     stepLabels.add(label);
                 } else {
@@ -1474,17 +1500,22 @@ public final class PhoneSyncPayloads {
             }
 
             if (enqueued > 0) {
-                String modeDesc = (payload.serial() && enqueued > 1) ? "串行" : "执行";
+                Component stepsJoined = StationMessages.joinComponents(stepLabels, Component.literal(" → "));
                 wishData.pushDirectNotification(
                     playerLevel, sp.getUUID(), stationKey, stationSender,
-                    "已排入 AI " + modeDesc + "方案（共 " + enqueued + " 步）：" + String.join(" → ", stepLabels),
+                    Component.translatable(
+                        (payload.serial() && enqueued > 1)
+                            ? "message.biocomputer_maid_bridge.serial.enqueued_serial"
+                            : "message.biocomputer_maid_bridge.serial.enqueued_exec",
+                        enqueued, stepsJoined
+                    ),
                     false
                 );
                 BridgeSounds.playSuccess(sp);
             } else {
                 wishData.pushDirectNotification(
                     playerLevel, sp.getUUID(), stationKey, stationSender,
-                    "休息站任务队列已满，未能排入 AI 方案！", true
+                    Component.translatable("message.biocomputer_maid_bridge.serial.queue_full"), true
                 );
                 BridgeSounds.playFail(sp);
             }
@@ -1502,27 +1533,33 @@ public final class PhoneSyncPayloads {
         MaidRestStationBlockEntity station = StationWarpHelper.resolveStation(sp.server, parsed.dimension(), parsed.pos(), true);
         PhoneWishData wishData = PhoneWishData.get(playerLevel);
         if (stationLevel == null || station == null) {
-            wishData.pushDirectNotification(playerLevel, sp.getUUID(), stationKey, "休息站直连", "目标女仆休息站区块未加载或已拆除！", true);
+            wishData.pushDirectNotification(
+                playerLevel, sp.getUUID(), stationKey, StationMessages.directStationSender(),
+                Component.translatable("message.biocomputer_maid_bridge.direct.station_unloaded"), true
+            );
             BridgeSounds.playFail(sp);
             sendFullPhoneSnapshot(sp, false);
             return;
         }
 
+        Component stationSender = StationMessages.stationSender(station.getStationName());
         if (!station.canOperatorAccess(sp.getUUID())) {
-            wishData.pushDirectNotification(playerLevel, sp.getUUID(), stationKey, "【" + station.getStationName() + "】", "你不在该女仆休息站的访问许可名单内！", true);
+            wishData.pushDirectNotification(
+                playerLevel, sp.getUUID(), stationKey, stationSender,
+                Component.translatable("message.biocomputer_maid_bridge.no_permission"), true
+            );
             BridgeSounds.playFail(sp);
             sendFullPhoneSnapshot(sp, false);
             return;
         }
 
         StationCommand cmd = payload.command();
-        String stationSender = "【" + station.getStationName() + "】";
         boolean sameDim = stationLevel.dimension().equals(playerLevel.dimension());
         boolean farSameDim = sameDim && sp.blockPosition().distSqr(station.getBlockPos()) > StationWarpHelper.WALK_MAX_DISTANCE_SQR;
         if (cmd.requiresSameDimension() && (!sameDim || farSameDim) && !station.hasWarpDispatchUpgrade()) {
-            String reason = !sameDim
-                ? "休息站与你当前不在同一维度，请在休息站「支援」页签安装「隙间跃迁升级」后再执行跨维现场调度！"
-                : "目标距离休息站超过 80 格，请在休息站「支援」页签安装「隙间跃迁升级」以解锁超远距跃迁部署！";
+            Component reason = Component.translatable(!sameDim
+                ? "message.biocomputer_maid_bridge.direct.need_warp_dim_field"
+                : "message.biocomputer_maid_bridge.direct.need_warp_distance");
             wishData.pushDirectNotification(playerLevel, sp.getUUID(), stationKey, stationSender, reason, true);
             BridgeSounds.playFail(sp);
             sendFullPhoneSnapshot(sp, false);
@@ -1565,7 +1602,7 @@ public final class PhoneSyncPayloads {
         if (isWorldModifyingCommand(cmd) && !canPlayerModifyTargetArea(playerLevel, sp, targetPos, boxMin, boxMax)) {
             wishData.pushDirectNotification(
                 playerLevel, sp.getUUID(), stationKey, stationSender,
-                "你对目标区域缺少方块交互/修改权限（受出生点或领地保护），已拦截本次现场作业！", true
+                Component.translatable("message.biocomputer_maid_bridge.direct.no_area_permission"), true
             );
             BridgeSounds.playFail(sp);
             sendFullPhoneSnapshot(sp, false);
@@ -1575,7 +1612,7 @@ public final class PhoneSyncPayloads {
             && !stationLevel.mayInteract(sp, station.getBlockPos())) {
             wishData.pushDirectNotification(
                 playerLevel, sp.getUUID(), stationKey, stationSender,
-                "你对休息站周边功能方块缺少交互权限，已拦截该工坊作业！", true
+                Component.translatable("message.biocomputer_maid_bridge.direct.no_station_workshop_permission"), true
             );
             BridgeSounds.playFail(sp);
             sendFullPhoneSnapshot(sp, false);
@@ -1587,7 +1624,8 @@ public final class PhoneSyncPayloads {
             if (!fillSample.isEmpty() && !com.lingsan1225.maiddispatch.maid.jobs.CraftingBridgeService.isPlainIngredientStack(fillSample)) {
                 wishData.pushDirectNotification(
                     playerLevel, sp.getUUID(), stationKey, stationSender,
-                    "平铺填坑不支持携带容器内容或特殊组件数据的方块（" + fillSample.getHoverName().getString() + "），请改用普通建筑方块！", true
+                    Component.translatable("message.biocomputer_maid_bridge.direct.fill_plain_only", fillSample.getHoverName()),
+                    true
                 );
                 BridgeSounds.playFail(sp);
                 sendFullPhoneSnapshot(sp, false);
@@ -1615,15 +1653,17 @@ public final class PhoneSyncPayloads {
         }
 
         // 记录玩家直连指令气泡
-        String attachSummary = buildDirectAttachmentSummary(cmd, targetPos, boxMin, boxMax, schematicFile, cleanItemId, clampedCount, cleanSummary);
-        wishData.recordPlayerChat(playerLevel, sp.getUUID(), stationKey, sp.getGameProfile().getName(), cmd.displayName(), attachSummary);
+        Component attachComp = buildDirectAttachmentComponent(cmd, targetPos, boxMin, boxMax, schematicFile, cleanItemId, clampedCount, cleanSummary);
+        wishData.recordPlayerChat(playerLevel, sp.getUUID(), stationKey, sp.getGameProfile().getName(), cmd.displayComponent(), attachComp);
 
         // 1. 全队召回
         if (cmd == StationCommand.RECALL_ALL) {
             int recalled = station.recallMaids(stationLevel, "");
             wishData.pushDirectNotification(
                 playerLevel, sp.getUUID(), stationKey, stationSender,
-                recalled > 0 ? ("已召回 " + recalled + " 名外勤女仆并清空待办队列！") : "已清空待办队列，当前无外勤女仆需要召回。",
+                recalled > 0
+                    ? Component.translatable("message.biocomputer_maid_bridge.direct.recall_done", recalled)
+                    : Component.translatable("message.biocomputer_maid_bridge.direct.recall_empty"),
                 false
             );
             BridgeSounds.playSuccess(sp);
@@ -1636,21 +1676,38 @@ public final class PhoneSyncPayloads {
             int activeSupport = station.getActiveCombatSupportCount(stationLevel);
             if (activeSupport > 0) {
                 var res = station.withdrawCombatSupport(stationLevel);
-                String lootHint = res.totalDepositedLoot() > 0
-                    ? ("，并自动卸下战利品 " + res.totalDepositedLoot() + " 件")
-                    : "";
-                StringBuilder auditSuffix = new StringBuilder();
-                if (res.lostCount() > 0) {
-                    auditSuffix.append("；另有 ").append(res.lostCount())
-                        .append(" 件借出装备未能找回，已记入遗失审计（").append(res.lostDetailsSummary()).append("）");
-                }
-                if (res.unreturnedCount() > 0) {
-                    auditSuffix.append("；另有 ").append(res.unreturnedCount())
-                        .append(" 件借出装备因军械库已满暂留在女仆身上（").append(res.unreturnedDetailsSummary()).append("）");
+                Component base = res.totalDepositedLoot() > 0
+                    ? Component.translatable(
+                        "message.biocomputer_maid_bridge.support.withdraw_base_loot",
+                        res.recalledCount(), res.totalReturnedItems(), res.totalDepositedLoot()
+                    )
+                    : Component.translatable(
+                        "message.biocomputer_maid_bridge.support.withdraw_base",
+                        res.recalledCount(), res.totalReturnedItems()
+                    );
+                Component msg;
+                if (res.lostCount() > 0 && res.unreturnedCount() > 0) {
+                    msg = Component.translatable(
+                        "message.biocomputer_maid_bridge.support.withdraw_with_both",
+                        base, res.lostCount(), res.lostDetailsSummaryComponent(),
+                        res.unreturnedCount(), res.unreturnedDetailsSummaryComponent()
+                    );
+                } else if (res.lostCount() > 0) {
+                    msg = Component.translatable(
+                        "message.biocomputer_maid_bridge.support.withdraw_with_lost",
+                        base, res.lostCount(), res.lostDetailsSummaryComponent()
+                    );
+                } else if (res.unreturnedCount() > 0) {
+                    msg = Component.translatable(
+                        "message.biocomputer_maid_bridge.support.withdraw_with_unreturned",
+                        base, res.unreturnedCount(), res.unreturnedDetailsSummaryComponent()
+                    );
+                } else {
+                    msg = Component.translatable("message.biocomputer_maid_bridge.support.withdraw_clean", base);
                 }
                 wishData.pushDirectNotification(
                     playerLevel, sp.getUUID(), stationKey, stationSender,
-                    "已撤回 " + res.recalledCount() + " 名武装支援女仆回站，归还军械库装备 " + res.totalReturnedItems() + " 件" + lootHint + auditSuffix + "！",
+                    msg,
                     res.lostCount() > 0 || res.unreturnedCount() > 0
                 );
                 BridgeSounds.playSuccess(sp);
@@ -1658,41 +1715,65 @@ public final class PhoneSyncPayloads {
                 if (!station.hasWarpDispatchUpgrade()) {
                     wishData.pushDirectNotification(
                         playerLevel, sp.getUUID(), stationKey, stationSender,
-                        "请先在休息站「支援」页签安装「隙间跃迁升级」以解锁「女仆支援（武装空降）」！", true
+                        Component.translatable("message.biocomputer_maid_bridge.support.need_warp_upgrade"), true
                     );
                     BridgeSounds.playFail(sp);
                 } else {
                     var res = station.deployCombatSupport(stationLevel, sp, stationKey);
                     if (res.deployedCount() > 0) {
-                        StringBuilder healNote = new StringBuilder();
+                        Component healNote = null;
                         if (res.recoveredLegacyCount() > 0 && res.lostReleasedCount() > 0) {
-                            healNote.append("，并已回收 ").append(res.recoveredLegacyCount())
-                                .append(" 件、清理遗失 ").append(res.lostReleasedCount()).append(" 件遗留借出装备");
+                            healNote = Component.translatable(
+                                "message.biocomputer_maid_bridge.support.deploy_heal_both",
+                                res.recoveredLegacyCount(), res.lostReleasedCount()
+                            );
                         } else if (res.recoveredLegacyCount() > 0) {
-                            healNote.append("，并已回收归还 ").append(res.recoveredLegacyCount()).append(" 件遗留借出装备");
+                            healNote = Component.translatable(
+                                "message.biocomputer_maid_bridge.support.deploy_heal_recovered",
+                                res.recoveredLegacyCount()
+                            );
                         } else if (res.lostReleasedCount() > 0) {
-                            healNote.append("，并已清理 ").append(res.lostReleasedCount()).append(" 件遗失借出装备");
+                            healNote = Component.translatable(
+                                "message.biocomputer_maid_bridge.support.deploy_heal_lost",
+                                res.lostReleasedCount()
+                            );
                         }
 
-                        String msg;
+                        Component msg;
                         if (res.totalEquippedSlots() > 0) {
-                            msg = "⚔ 女仆支援已空降！共出动 " + res.deployedCount() + " 名武装女仆（军械库换装 "
-                                + res.totalEquippedSlots() + " 项）" + healNote + "，再次点击可一键撤回并归还装备！";
+                            msg = healNote != null
+                                ? Component.translatable(
+                                    "message.biocomputer_maid_bridge.support.deploy_ok_with_heal",
+                                    res.deployedCount(), res.totalEquippedSlots(), healNote
+                                )
+                                : Component.translatable(
+                                    "message.biocomputer_maid_bridge.support.deploy_ok",
+                                    res.deployedCount(), res.totalEquippedSlots()
+                                );
                         } else {
-                            String reasonText = res.zeroEquipReason().isBlank() ? "军械库暂无可匹配装备" : res.zeroEquipReason();
-                            msg = "⚔ 女仆支援已空降 " + res.deployedCount() + " 名女仆，但未穿戴军械装备（原因："
-                                + reasonText + "）" + healNote + "，再次点击可一键撤回！";
+                            Component reasonComp = res.zeroEquipReasonComponent() != null
+                                ? res.zeroEquipReasonComponent()
+                                : Component.translatable("message.biocomputer_maid_bridge.support.zero_equip.default");
+                            msg = healNote != null
+                                ? Component.translatable(
+                                    "message.biocomputer_maid_bridge.support.deploy_no_gear_with_heal",
+                                    res.deployedCount(), reasonComp, healNote
+                                )
+                                : Component.translatable(
+                                    "message.biocomputer_maid_bridge.support.deploy_no_gear",
+                                    res.deployedCount(), reasonComp
+                                );
                         }
                         wishData.pushDirectNotification(
                             playerLevel, sp.getUUID(), stationKey, stationSender, msg, false
                         );
                         BridgeSounds.playSuccess(sp);
                     } else {
-                        String failMsg = res.failureReason().isBlank()
-                            ? "当前没有空闲且在工作时间的入驻女仆可执行武装支援！"
-                            : res.failureReason();
+                        Component failComp = res.failureReasonComponent() != null
+                            ? res.failureReasonComponent()
+                            : Component.translatable("message.biocomputer_maid_bridge.support.no_idle_maid");
                         wishData.pushDirectNotification(
-                            playerLevel, sp.getUUID(), stationKey, stationSender, failMsg, true
+                            playerLevel, sp.getUUID(), stationKey, stationSender, failComp, true
                         );
                         BridgeSounds.playFail(sp);
                     }
@@ -1705,13 +1786,19 @@ public final class PhoneSyncPayloads {
         // 2. 蓝图协作建造（支持跨维度在 playerLevel 上立项；需安装机械动力）
         if (cmd == StationCommand.BUILD_SCHEMATIC) {
             if (!ModCompat.isCreateLoaded()) {
-                wishData.pushDirectNotification(playerLevel, sp.getUUID(), stationKey, stationSender, "当前未安装机械动力（Create），蓝图协作建造功能未启用。", true);
+                wishData.pushDirectNotification(
+                    playerLevel, sp.getUUID(), stationKey, stationSender,
+                    Component.translatable("message.biocomputer_maid_bridge.direct.schematic_no_create"), true
+                );
                 BridgeSounds.playFail(sp);
                 sendFullPhoneSnapshot(sp, false);
                 return;
             }
             if (schematicStack.isEmpty()) {
-                wishData.pushDirectNotification(playerLevel, sp.getUUID(), stationKey, stationSender, "未附带有效的机械动力蓝图！请先在左下角蓝图槽放入蓝图。", true);
+                wishData.pushDirectNotification(
+                    playerLevel, sp.getUUID(), stationKey, stationSender,
+                    Component.translatable("message.biocomputer_maid_bridge.direct.schematic_missing"), true
+                );
                 BridgeSounds.playFail(sp);
                 sendFullPhoneSnapshot(sp, false);
                 return;
@@ -1720,14 +1807,20 @@ public final class PhoneSyncPayloads {
                 playerLevel, schematicStack, targetPos, schematicFile
             );
             if (session == null) {
-                wishData.pushDirectNotification(playerLevel, sp.getUUID(), stationKey, stationSender, "蓝图「" + schematicFile + "」加载失败或该处已完全建好！", true);
+                wishData.pushDirectNotification(
+                    playerLevel, sp.getUUID(), stationKey, stationSender,
+                    Component.translatable("message.biocomputer_maid_bridge.direct.schematic_load_failed", schematicFile), true
+                );
                 BridgeSounds.playFail(sp);
                 sendFullPhoneSnapshot(sp, false);
                 return;
             }
             if (!canPlayerModifyTargetArea(playerLevel, sp, targetPos, session.minPos(), session.maxPos())) {
                 CreateCompat.cleanupSchematicSession(playerLevel, session.jobId());
-                wishData.pushDirectNotification(playerLevel, sp.getUUID(), stationKey, stationSender, "你对蓝图实际覆盖区域缺少交互权限（受出生点或领地保护），已拦截本次蓝图立项！", true);
+                wishData.pushDirectNotification(
+                    playerLevel, sp.getUUID(), stationKey, stationSender,
+                    Component.translatable("message.biocomputer_maid_bridge.direct.schematic_no_permission"), true
+                );
                 BridgeSounds.playFail(sp);
                 sendFullPhoneSnapshot(sp, false);
                 return;
@@ -1759,8 +1852,11 @@ public final class PhoneSyncPayloads {
             wishData.pushDirectNotification(
                 playerLevel, sp.getUUID(), stationKey, stationSender,
                 recruited > 0
-                    ? ("蓝图「" + session.schematicName() + "」已立项！派出 1 名女仆开工（清场 " + session.clearCount() + " 格，建造 " + session.buildCount() + " 格）")
-                    : ("蓝图「" + session.schematicName() + "」立项失败：休息站任务队列已满！"),
+                    ? Component.translatable(
+                        "message.biocomputer_maid_bridge.direct.schematic_started",
+                        session.schematicName(), session.clearCount(), session.buildCount()
+                    )
+                    : Component.translatable("message.biocomputer_maid_bridge.direct.schematic_queue_full", session.schematicName()),
                 recruited <= 0
             );
             BridgeSounds.playSuccess(sp);
@@ -1771,21 +1867,29 @@ public final class PhoneSyncPayloads {
         // 3. 校验需附带物品或精妙背包隙间的指令
         boolean hasItemOrList = !cleanItemId.isBlank() || !rawStackTag.isEmpty() || !sanitizedListTag.isEmpty();
         if (cmd == StationCommand.TERRAFORM_FILL && cleanItemId.isBlank() && rawStackTag.isEmpty()) {
-            wishData.pushDirectNotification(playerLevel, sp.getUUID(), stationKey, stationSender, "请先在左下角「物品槽」拖入要铺设的方块再执行平铺填坑！", true);
+            wishData.pushDirectNotification(
+                playerLevel, sp.getUUID(), stationKey, stationSender,
+                Component.translatable("message.biocomputer_maid_bridge.direct.fill_need_block"), true
+            );
             BridgeSounds.playFail(sp);
             sendFullPhoneSnapshot(sp, false);
             return;
         }
         if ((cmd == StationCommand.COURIER_SORT || cmd == StationCommand.BACKPACK_RESTOCK) && !hasItemOrList) {
-            wishData.pushDirectNotification(playerLevel, sp.getUUID(), stationKey, stationSender, "请先在左下角「物品槽」或「补给单/套组」选择要补给的物资！", true);
+            wishData.pushDirectNotification(
+                playerLevel, sp.getUUID(), stationKey, stationSender,
+                Component.translatable("message.biocomputer_maid_bridge.direct.supply_need_item"), true
+            );
             BridgeSounds.playFail(sp);
             sendFullPhoneSnapshot(sp, false);
             return;
         }
         if (cmd == StationCommand.BACKPACK_RESTOCK) {
             if (WirelessIORouter.findPlayerBackpackIOs(station, sp.getUUID(), ioTag).isEmpty()) {
-                String tagNote = (ioTag != null && !ioTag.isBlank()) ? "标签「" + ioTag + "」对应的" : "";
-                wishData.pushDirectNotification(playerLevel, sp.getUUID(), stationKey, stationSender, "休息站尚未找到" + tagNote + "绑定精妙背包的快递隙间，请先将绑定你精妙背包的隙间放入休息站！", true);
+                Component missingIoMsg = (ioTag != null && !ioTag.isBlank())
+                    ? Component.translatable("message.biocomputer_maid_bridge.direct.courier_missing_io_tag", BackpackCourierBinding.displayLabelComponent(ioTag))
+                    : Component.translatable("message.biocomputer_maid_bridge.direct.courier_missing_io");
+                wishData.pushDirectNotification(playerLevel, sp.getUUID(), stationKey, stationSender, missingIoMsg, true);
                 BridgeSounds.playFail(sp);
                 sendFullPhoneSnapshot(sp, false);
                 return;
@@ -1793,7 +1897,10 @@ public final class PhoneSyncPayloads {
             boolean hasWithdrawSource = !WirelessIORouter.resolveNonBackpackStorageIOs(station, false, "", sp.getUUID()).isEmpty()
                 || !WirelessIORouter.resolveFreeWorkspaceStorageContainers(stationLevel, station, sp.getUUID()).isEmpty();
             if (!hasWithdrawSource) {
-                wishData.pushDirectNotification(playerLevel, sp.getUUID(), stationKey, stationSender, "休息站既未配置仓库取货隙间，也未划定含公用存储箱的女仆工作区，无法取料补货！", true);
+                wishData.pushDirectNotification(
+                    playerLevel, sp.getUUID(), stationKey, stationSender,
+                    Component.translatable("message.biocomputer_maid_bridge.direct.restock_no_source"), true
+                );
                 BridgeSounds.playFail(sp);
                 sendFullPhoneSnapshot(sp, false);
                 return;
@@ -1801,8 +1908,10 @@ public final class PhoneSyncPayloads {
         }
         if (cmd == StationCommand.BACKPACK_COLLECT) {
             if (WirelessIORouter.findPlayerBackpackIOs(station, sp.getUUID(), ioTag).isEmpty()) {
-                String tagNote = (ioTag != null && !ioTag.isBlank()) ? "标签「" + ioTag + "」对应的" : "";
-                wishData.pushDirectNotification(playerLevel, sp.getUUID(), stationKey, stationSender, "休息站尚未找到" + tagNote + "绑定精妙背包的快递隙间，请先将绑定你精妙背包的隙间放入休息站！", true);
+                Component missingIoMsg = (ioTag != null && !ioTag.isBlank())
+                    ? Component.translatable("message.biocomputer_maid_bridge.direct.courier_missing_io_tag", BackpackCourierBinding.displayLabelComponent(ioTag))
+                    : Component.translatable("message.biocomputer_maid_bridge.direct.courier_missing_io");
+                wishData.pushDirectNotification(playerLevel, sp.getUUID(), stationKey, stationSender, missingIoMsg, true);
                 BridgeSounds.playFail(sp);
                 sendFullPhoneSnapshot(sp, false);
                 return;
@@ -1810,7 +1919,10 @@ public final class PhoneSyncPayloads {
             boolean hasDepositDest = !WirelessIORouter.resolveNonBackpackStorageIOs(station, true, "", sp.getUUID()).isEmpty()
                 || !WirelessIORouter.resolveFreeWorkspaceStorageContainers(stationLevel, station, sp.getUUID()).isEmpty();
             if (!hasDepositDest) {
-                wishData.pushDirectNotification(playerLevel, sp.getUUID(), stationKey, stationSender, "休息站既未配置基地存货隙间，也未划定含公用存储箱的女仆工作区，无法入库回收！", true);
+                wishData.pushDirectNotification(
+                    playerLevel, sp.getUUID(), stationKey, stationSender,
+                    Component.translatable("message.biocomputer_maid_bridge.direct.collect_no_dest"), true
+                );
                 BridgeSounds.playFail(sp);
                 sendFullPhoneSnapshot(sp, false);
                 return;
@@ -1820,7 +1932,10 @@ public final class PhoneSyncPayloads {
         // 3.5 全站广播卸货：遍历全部携带可卸物品的空闲女仆，杜绝只派 1 名空包女仆空跑（P1 #5：放行本人精妙背包快递隙间）
         if (cmd == StationCommand.DEPOSIT) {
             if (WirelessIORouter.resolveRouteNavigationTarget(stationLevel, station, true, ioTag, sp.getUUID(), true) == null) {
-                wishData.pushDirectNotification(playerLevel, sp.getUUID(), stationKey, stationSender, "休息站未配置存货隙间，且工作区暂无可用公用存储箱，无法卸货！", true);
+                wishData.pushDirectNotification(
+                    playerLevel, sp.getUUID(), stationKey, stationSender,
+                    Component.translatable("message.biocomputer_maid_bridge.direct.deposit_no_dest"), true
+                );
                 BridgeSounds.playFail(sp);
                 sendFullPhoneSnapshot(sp, false);
                 return;
@@ -1832,10 +1947,16 @@ public final class PhoneSyncPayloads {
             );
             int dispatched = station.dispatchDepositForAllWithItems(stationLevel, baseDep);
             if (dispatched > 0) {
-                wishData.pushDirectNotification(playerLevel, sp.getUUID(), stationKey, stationSender, "已派出 " + dispatched + " 名携带可卸物品的女仆前往卸货！", false);
+                wishData.pushDirectNotification(
+                    playerLevel, sp.getUUID(), stationKey, stationSender,
+                    Component.translatable("message.biocomputer_maid_bridge.direct.deposit_dispatched", dispatched), false
+                );
                 BridgeSounds.playSuccess(sp);
             } else {
-                wishData.pushDirectNotification(playerLevel, sp.getUUID(), stationKey, stationSender, "当前空闲女仆均无可卸物品（背包为空或均受防误存保护），无需卸货。", false);
+                wishData.pushDirectNotification(
+                    playerLevel, sp.getUUID(), stationKey, stationSender,
+                    Component.translatable("message.biocomputer_maid_bridge.direct.deposit_nothing"), false
+                );
             }
             sendFullPhoneSnapshot(sp, false);
             return;
@@ -1847,7 +1968,7 @@ public final class PhoneSyncPayloads {
             if (!range.withinLimit()) {
                 wishData.pushDirectNotification(
                     playerLevel, sp.getUUID(), stationKey, stationSender,
-                    "选区跨越 " + range.spanX() + "×" + range.spanZ() + " 区块，区块挖矿单次最多支持 2×2（4 个）区块，请缩小选区！",
+                    Component.translatable("message.biocomputer_maid_bridge.direct.mining_chunk_limit", range.spanX(), range.spanZ()),
                     true
                 );
                 BridgeSounds.playFail(sp);
@@ -1857,7 +1978,7 @@ public final class PhoneSyncPayloads {
             if (!canPlayerModifyMiningChunks(playerLevel, sp, range, targetPos.getY())) {
                 wishData.pushDirectNotification(
                     playerLevel, sp.getUUID(), stationKey, stationSender,
-                    "你对目标挖矿区块缺少方块交互权限（受出生点或领地保护），已拦截本次区块采矿！",
+                    Component.translatable("message.biocomputer_maid_bridge.direct.mining_no_permission"),
                     true
                 );
                 BridgeSounds.playFail(sp);
@@ -1882,14 +2003,18 @@ public final class PhoneSyncPayloads {
         boolean accepted = station.enqueueOrder(stationLevel, order);
         if (!accepted) {
             OrderTracker.markWorkerDone(order.batchId(), OrderTracker.STATUS_FAILED);
-            wishData.pushDirectNotification(playerLevel, sp.getUUID(), stationKey, stationSender, "休息站任务队列已满（" + MaidRestStationBlockEntity.MAX_QUEUE_SIZE + " 条），请稍后或先清理队列！", true);
+            wishData.pushDirectNotification(
+                playerLevel, sp.getUUID(), stationKey, stationSender,
+                Component.translatable("message.biocomputer_maid_bridge.direct.queue_full", MaidRestStationBlockEntity.MAX_QUEUE_SIZE),
+                true
+            );
             BridgeSounds.playFail(sp);
         } else {
             int idleNow = station.getIdleWorkingMaidCount(stationLevel);
             int qSize = station.getQueueSize();
-            String statusNote = qSize > 0
-                ? ("已受理「" + cmd.displayName() + "」（当前队列 " + qSize + " 条，等待空闲女仆）")
-                : ("已受理「" + cmd.displayName() + "」，女仆已出发！（余闲 " + idleNow + " 名）");
+            Component statusNote = qSize > 0
+                ? Component.translatable("message.biocomputer_maid_bridge.direct.accepted_queued", cmd.displayComponent(), qSize)
+                : Component.translatable("message.biocomputer_maid_bridge.direct.accepted_dispatched", cmd.displayComponent(), idleNow);
             wishData.pushDirectNotification(playerLevel, sp.getUUID(), stationKey, stationSender, statusNote, false);
             BridgeSounds.playSuccess(sp);
         }
@@ -2066,7 +2191,7 @@ public final class PhoneSyncPayloads {
         return cmd.requiresSameDimension() ? raw.withTargetDimension(targetDim) : raw;
     }
 
-    private static String buildDirectAttachmentSummary(
+    private static Component buildDirectAttachmentComponent(
         StationCommand cmd,
         BlockPos targetPos,
         @Nullable BlockPos boxMin,
@@ -2077,27 +2202,25 @@ public final class PhoneSyncPayloads {
         String listSummary
     ) {
         if (cmd == StationCommand.RECALL_ALL || cmd == StationCommand.DEPOSIT || cmd == StationCommand.COMBAT_SUPPORT) {
-            return "";
+            return Component.empty();
         }
-        List<String> parts = new ArrayList<>();
-        if (boxMin != null && boxMax != null && cmd != StationCommand.BACKPACK_RESTOCK && cmd != StationCommand.BACKPACK_COLLECT && cmd != StationCommand.COURIER_SORT) {
-            int sx = Math.abs(boxMax.getX() - boxMin.getX()) + 1;
-            int sy = Math.abs(boxMax.getY() - boxMin.getY()) + 1;
-            int sz = Math.abs(boxMax.getZ() - boxMin.getZ()) + 1;
-            parts.add("选区 " + sx + "×" + sy + "×" + sz);
-        } else if (cmd != StationCommand.COURIER_SORT && cmd != StationCommand.BACKPACK_RESTOCK && cmd != StationCommand.BACKPACK_COLLECT && cmd != StationCommand.WITHDRAW) {
-            parts.add("坐标 " + targetPos.getX() + "," + targetPos.getY() + "," + targetPos.getZ());
-        }
-        if (!schematicFile.isBlank()) {
-            parts.add("蓝图 " + schematicFile);
-        }
-        if (!listSummary.isBlank()) {
-            parts.add(listSummary);
-        } else if (!itemId.isBlank() && itemCount > 0) {
-            String shortItem = itemId.contains(":") ? itemId.substring(itemId.indexOf(':') + 1) : itemId;
-            parts.add(shortItem + " ×" + itemCount);
-        }
-        return String.join(" · ", parts);
+        boolean allowBox = cmd != StationCommand.BACKPACK_RESTOCK
+            && cmd != StationCommand.BACKPACK_COLLECT
+            && cmd != StationCommand.COURIER_SORT;
+        boolean includeCoordsFallback = cmd != StationCommand.COURIER_SORT
+            && cmd != StationCommand.BACKPACK_RESTOCK
+            && cmd != StationCommand.BACKPACK_COLLECT
+            && cmd != StationCommand.WITHDRAW;
+        return PhoneWishData.buildAttachmentComponent(
+            targetPos,
+            allowBox ? boxMin : null,
+            allowBox ? boxMax : null,
+            includeCoordsFallback,
+            schematicFile,
+            itemId,
+            itemCount,
+            listSummary
+        );
     }
 
     @Nullable
@@ -2149,7 +2272,7 @@ public final class PhoneSyncPayloads {
             PhoneWishData wishData = PhoneWishData.get(playerLevel);
             if (stationLevel == null || !stationLevel.isLoaded(parsed.pos())
                 || !(stationLevel.getBlockEntity(parsed.pos()) instanceof MaidRestStationBlockEntity station)) {
-                sp.displayClientMessage(Component.literal("§c目标女仆休息站区块未加载或不存在"), true);
+                sp.displayClientMessage(StationMessages.workspaceStationUnloaded().withStyle(ChatFormatting.RED), true);
                 BridgeSounds.playFail(sp);
                 sendFullPhoneSnapshot(sp, false);
                 return;
@@ -2161,12 +2284,14 @@ public final class PhoneSyncPayloads {
                 return;
             }
 
-            String sender = "【" + station.getStationName() + " · 工作区】";
+            Component sender = StationMessages.stationWorkspaceSender(station.getStationName());
             boolean workspaceChanged = false;
             switch (payload.action()) {
                 case ADD_SELECTION_BOX -> {
                     if (!ProgravityPhoneItem.hasCompleteSelection(phone)) {
-                        wishData.pushDirectNotification(playerLevel, sp.getUUID(), stationKey, sender, "请先用手机框选一段完整区域（Ctrl+右键两点），再加入工作区！", true);
+                        wishData.pushDirectNotification(
+                            playerLevel, sp.getUUID(), stationKey, sender, StationMessages.workspaceIncompleteSelection(), true
+                        );
                         BridgeSounds.playFail(sp);
                         break;
                     }
@@ -2174,7 +2299,9 @@ public final class PhoneSyncPayloads {
                     BlockPos selA = ProgravityPhoneItem.getSelectionPosA(phone);
                     BlockPos selB = ProgravityPhoneItem.getSelectionPosB(phone);
                     if (selDim == null || selA == null || selB == null || !selDim.equals(parsed.dimension())) {
-                        wishData.pushDirectNotification(playerLevel, sp.getUUID(), stationKey, sender, "当前选区与该休息站不在同一维度，无法加入工作区！", true);
+                        wishData.pushDirectNotification(
+                            playerLevel, sp.getUUID(), stationKey, sender, StationMessages.workspaceDimensionMismatch(), true
+                        );
                         BridgeSounds.playFail(sp);
                         break;
                     }
@@ -2185,7 +2312,9 @@ public final class PhoneSyncPayloads {
                         (box.min().getZ() + box.max().getZ()) / 2
                     );
                     if (!canPlayerModifyTargetArea(stationLevel, sp, boxCenter, box.min(), box.max())) {
-                        wishData.pushDirectNotification(playerLevel, sp.getUUID(), stationKey, sender, "你对选区缺少完整交互权限，无法划定该工作区！", true);
+                        wishData.pushDirectNotification(
+                            playerLevel, sp.getUUID(), stationKey, sender, StationMessages.workspaceNoPermission(), true
+                        );
                         BridgeSounds.playFail(sp);
                         break;
                     }
@@ -2194,27 +2323,40 @@ public final class PhoneSyncPayloads {
                         case OK -> {
                             workspaceChanged = true;
                             ProgravityPhoneItem.clearSelection(phone);
-                            String msg = "已贴合工作区盒 " + box.sizeX() + "×" + box.sizeY() + "×" + box.sizeZ()
-                                + "（第 " + station.getWorkspaceBoxCount() + "/" + MaidRestStationBlockEntity.MAX_WORKSPACE_BOXES
-                                + " 盒 · 并集 " + station.getWorkspaceUnionVolume() + "/" + MaidRestStationBlockEntity.MAX_WORKSPACE_VOLUME + " 格）";
+                            MutableComponent msg = StationMessages.workspaceBoxAdded(
+                                box.sizeX(), box.sizeY(), box.sizeZ(),
+                                station.getWorkspaceBoxCount(), MaidRestStationBlockEntity.MAX_WORKSPACE_BOXES,
+                                station.getWorkspaceUnionVolume(), MaidRestStationBlockEntity.MAX_WORKSPACE_VOLUME
+                            );
                             wishData.pushDirectNotification(playerLevel, sp.getUUID(), stationKey, sender, msg, false);
-                            sp.displayClientMessage(Component.literal("§a" + msg), true);
+                            sp.displayClientMessage(msg.copy().withStyle(ChatFormatting.GREEN), true);
                             BridgeSounds.playPersonal(sp, SoundEvents.SLIME_BLOCK_PLACE, SoundSource.PLAYERS, 0.75F, 1.15F);
                         }
                         case MAX_BOXES_EXCEEDED -> {
-                            wishData.pushDirectNotification(playerLevel, sp.getUUID(), stationKey, sender, "工作区盒子数已达上限（最多 " + MaidRestStationBlockEntity.MAX_WORKSPACE_BOXES + " 盒）！", true);
+                            wishData.pushDirectNotification(
+                                playerLevel, sp.getUUID(), stationKey, sender,
+                                StationMessages.workspaceMaxBoxes(MaidRestStationBlockEntity.MAX_WORKSPACE_BOXES), true
+                            );
                             BridgeSounds.playFail(sp);
                         }
                         case TOO_FAR_FROM_STATION -> {
-                            wishData.pushDirectNotification(playerLevel, sp.getUUID(), stationKey, sender, "选区超出休息站 " + MaidRestStationBlockEntity.MAX_WORKSPACE_DISTANCE + " 格允许半径，无法加入！", true);
+                            wishData.pushDirectNotification(
+                                playerLevel, sp.getUUID(), stationKey, sender,
+                                StationMessages.workspaceTooFar(MaidRestStationBlockEntity.MAX_WORKSPACE_DISTANCE), true
+                            );
                             BridgeSounds.playFail(sp);
                         }
                         case VOLUME_LIMIT_EXCEEDED -> {
-                            wishData.pushDirectNotification(playerLevel, sp.getUUID(), stationKey, sender, "工作区总并集体积超过上限（≤ " + MaidRestStationBlockEntity.MAX_WORKSPACE_VOLUME + " 格），请缩小选区！", true);
+                            wishData.pushDirectNotification(
+                                playerLevel, sp.getUUID(), stationKey, sender,
+                                StationMessages.workspaceVolumeExceeded(MaidRestStationBlockEntity.MAX_WORKSPACE_VOLUME), true
+                            );
                             BridgeSounds.playFail(sp);
                         }
                         case INVALID_BOX -> {
-                            wishData.pushDirectNotification(playerLevel, sp.getUUID(), stationKey, sender, "选区无效，请重新框选！", true);
+                            wishData.pushDirectNotification(
+                                playerLevel, sp.getUUID(), stationKey, sender, StationMessages.workspaceInvalidBox(), true
+                            );
                             BridgeSounds.playFail(sp);
                         }
                     }
@@ -2222,23 +2364,25 @@ public final class PhoneSyncPayloads {
                 case UNDO_LAST_BOX -> {
                     if (station.removeLastWorkspaceBox(stationLevel)) {
                         workspaceChanged = true;
-                        String msg = "已撤销最近一个工作区盒子（剩余 " + station.getWorkspaceBoxCount() + " 盒 · 并集 " + station.getWorkspaceUnionVolume() + " 格）";
+                        MutableComponent msg = StationMessages.workspaceBoxUndone(
+                            station.getWorkspaceBoxCount(), station.getWorkspaceUnionVolume()
+                        );
                         wishData.pushDirectNotification(playerLevel, sp.getUUID(), stationKey, sender, msg, false);
-                        sp.displayClientMessage(Component.literal("§e" + msg), true);
+                        sp.displayClientMessage(msg.copy().withStyle(ChatFormatting.YELLOW), true);
                         BridgeSounds.playPersonal(sp, SoundEvents.SLIME_BLOCK_BREAK, SoundSource.PLAYERS, 0.7F, 1.05F);
                     } else {
-                        sp.displayClientMessage(Component.literal("§7当前工作区暂无盒子可撤销"), true);
+                        sp.displayClientMessage(StationMessages.workspaceNoneToUndo().withStyle(ChatFormatting.GRAY), true);
                     }
                 }
                 case CLEAR_ALL_BOXES -> {
                     if (station.clearWorkspaceBoxes(stationLevel)) {
                         workspaceChanged = true;
-                        String msg = "已清空该休息站的全部工作区盒子！";
+                        MutableComponent msg = StationMessages.workspaceAllCleared();
                         wishData.pushDirectNotification(playerLevel, sp.getUUID(), stationKey, sender, msg, false);
-                        sp.displayClientMessage(Component.literal("§e" + msg), true);
+                        sp.displayClientMessage(msg.copy().withStyle(ChatFormatting.YELLOW), true);
                         BridgeSounds.playPersonal(sp, SoundEvents.SLIME_BLOCK_BREAK, SoundSource.PLAYERS, 0.75F, 0.85F);
                     } else {
-                        sp.displayClientMessage(Component.literal("§7当前工作区已经是空的"), true);
+                        sp.displayClientMessage(StationMessages.workspaceAlreadyEmpty().withStyle(ChatFormatting.GRAY), true);
                     }
                 }
             }
@@ -2273,12 +2417,15 @@ public final class PhoneSyncPayloads {
 
             int idx = payload.boxIndex();
             if (idx >= 0 && idx < station.getWorkspaceBoxCount() && station.removeWorkspaceBox(stationLevel, idx)) {
-                String msg = "已移除工作区盒 #" + (idx + 1) + "（剩余 " + station.getWorkspaceBoxCount()
-                    + " 盒 · 并集 " + station.getWorkspaceUnionVolume() + " 格）";
-                PhoneWishData.get(playerLevel).pushDirectNotification(
-                    playerLevel, sp.getUUID(), stationKey, "【" + station.getStationName() + " · 工作区】", msg, false
+                MutableComponent msg = StationMessages.workspaceBoxRemoved(
+                    idx + 1, station.getWorkspaceBoxCount(), station.getWorkspaceUnionVolume()
                 );
-                sp.displayClientMessage(Component.literal("§e" + msg), true);
+                PhoneWishData.get(playerLevel).pushDirectNotification(
+                    playerLevel, sp.getUUID(), stationKey,
+                    StationMessages.stationWorkspaceSender(station.getStationName()),
+                    msg, false
+                );
+                sp.displayClientMessage(msg.copy().withStyle(ChatFormatting.YELLOW), true);
                 BridgeSounds.playPersonal(sp, SoundEvents.SLIME_BLOCK_BREAK, SoundSource.PLAYERS, 0.75F, 1.12F);
                 broadcastStationWorkspace(stationLevel, stationKey, station);
                 sendFullPhoneSnapshot(sp, false);
@@ -2423,7 +2570,7 @@ public final class PhoneSyncPayloads {
             if (!(ctx.player() instanceof ServerPlayer sp)) return;
             ServerLevel level = sp.serverLevel();
             ProgramPresetData store = ProgramPresetData.get(level);
-            String feedback = "";
+            Component feedback = Component.empty();
 
             switch (payload.action()) {
                 case REQUEST_LIST -> {}
@@ -2432,13 +2579,13 @@ public final class PhoneSyncPayloads {
                 case DELETE_PRESET -> {
                     String cleanName = payload.presetName() == null ? "" : payload.presetName().trim();
                     if (!store.hasCustomPreset(cleanName)) {
-                        feedback = "官方内置预设不可删除或预设不存在";
+                        feedback = Component.translatable("message.biocomputer_maid_bridge.preset.err.builtin_or_missing");
                     } else if (!store.canModifyCustomPreset(cleanName, sp.getUUID(), sp.getGameProfile().getName(), sp.hasPermissions(2))) {
-                        feedback = "仅预设作者或管理员可删除该预设";
+                        feedback = Component.translatable("message.biocomputer_maid_bridge.preset.err.delete_forbidden");
                     } else if (store.deleteCustomPreset(cleanName)) {
-                        feedback = "已删除预设「" + cleanName + "」";
+                        feedback = Component.translatable("message.biocomputer_maid_bridge.preset.ok.deleted", ProgramPresetData.displayNameComponent(cleanName));
                     } else {
-                        feedback = "官方内置预设不可删除或预设不存在";
+                        feedback = Component.translatable("message.biocomputer_maid_bridge.preset.err.builtin_or_missing");
                     }
                 }
             }
@@ -2578,26 +2725,34 @@ public final class PhoneSyncPayloads {
             ItemStack phone = findHeldPhone(sp);
             String key = payload.contactKey() == null ? "" : payload.contactKey().trim();
             if (phone.isEmpty() || !isValidContactKey(key) || !hasBoundContact(phone, key)) {
-                PacketDistributor.sendToPlayer(sp, new AiContextSnapshotPayload(key, false, "请手持许愿终端并选择已绑定联系人", ""));
+                PacketDistributor.sendToPlayer(sp, new AiContextSnapshotPayload(
+                    key, false, Component.translatable("message.biocomputer_maid_bridge.ai_bridge.err.hold_phone_contact"), ""
+                ));
                 return;
             }
             PhoneWishData.ParsedContactKey parsed = PhoneWishData.parseContactKey(key);
             if (parsed != null && parsed.isStation()) {
                 ServerLevel targetLevel = StationWarpHelper.resolveLevel(sp.server, parsed.dimension());
                 if (targetLevel == null || !targetLevel.isLoaded(parsed.pos())) {
-                    PacketDistributor.sendToPlayer(sp, new AiContextSnapshotPayload(key, false, "目标区块未加载，请靠近目标或加载其所在区块", ""));
+                    PacketDistributor.sendToPlayer(sp, new AiContextSnapshotPayload(
+                        key, false, Component.translatable("message.biocomputer_maid_bridge.ai_bridge.err.chunk_unloaded"), ""
+                    ));
                     return;
                 }
                 if (!(targetLevel.getBlockEntity(parsed.pos()) instanceof MaidRestStationBlockEntity station)) {
-                    PacketDistributor.sendToPlayer(sp, new AiContextSnapshotPayload(key, false, "目标女仆休息站不存在或已被拆除", ""));
+                    PacketDistributor.sendToPlayer(sp, new AiContextSnapshotPayload(
+                        key, false, Component.translatable("message.biocomputer_maid_bridge.ai_bridge.err.station_missing"), ""
+                    ));
                     return;
                 }
                 if (!station.canOperatorAccess(sp.getUUID())) {
-                    PacketDistributor.sendToPlayer(sp, new AiContextSnapshotPayload(key, false, "你不在该女仆休息站的访问许可名单内", ""));
+                    PacketDistributor.sendToPlayer(sp, new AiContextSnapshotPayload(
+                        key, false, Component.translatable("message.biocomputer_maid_bridge.ai_bridge.err.station_no_permission"), ""
+                    ));
                     return;
                 }
                 String json = AiStationContextBuilder.buildStationContextJson(targetLevel, station, key);
-                sendSafeAiContextSnapshot(sp, key, true, "", json);
+                sendSafeAiContextSnapshot(sp, key, true, Component.empty(), json);
                 return;
             }
             BiotechCompat.AiContextOutcome res = BiotechCompat.buildBiocomputerAiContext(sp, key);
@@ -2607,9 +2762,9 @@ public final class PhoneSyncPayloads {
 
     private static final int MAX_AI_CONTEXT_UTF8_BYTES = 128 * 1024;
 
-    private static void sendSafeAiContextSnapshot(ServerPlayer sp, String key, boolean ok, String error, String json) {
+    private static void sendSafeAiContextSnapshot(ServerPlayer sp, String key, boolean ok, @Nullable Component error, String json) {
         String safeKey = truncateForPacket(key, 128);
-        String safeErr = truncateForPacket(error, 256);
+        Component safeErr = error == null ? Component.empty() : error;
         String safeJson = json == null ? "" : json;
         if (ok && (safeJson.length() > MAX_AI_CONTEXT_UTF8_BYTES
             || safeJson.getBytes(StandardCharsets.UTF_8).length > MAX_AI_CONTEXT_UTF8_BYTES)) {
@@ -2629,7 +2784,7 @@ public final class PhoneSyncPayloads {
             if (safeJson.length() > MAX_AI_CONTEXT_UTF8_BYTES
                 || safeJson.getBytes(StandardCharsets.UTF_8).length > MAX_AI_CONTEXT_UTF8_BYTES) {
                 PacketDistributor.sendToPlayer(sp, new AiContextSnapshotPayload(
-                    safeKey, false, "上下文体积超过 128KB 上限，请精简休息站标签或程序规模后重试", ""
+                    safeKey, false, Component.translatable("message.biocomputer_maid_bridge.ai_bridge.err.context_too_large"), ""
                 ));
                 return;
             }
@@ -2712,7 +2867,9 @@ public final class PhoneSyncPayloads {
             ItemStack phone = findHeldPhone(sp);
             String key = payload.computerKey() == null ? "" : payload.computerKey().trim();
             if (phone.isEmpty() || !isValidContactKey(key) || !hasBoundContact(phone, key)) {
-                PacketDistributor.sendToPlayer(sp, new AiApplyResultPayload(key, false, "请手持许愿终端并选择已绑定能工智人", false, false));
+                PacketDistributor.sendToPlayer(sp, new AiApplyResultPayload(
+                    key, false, Component.translatable("message.biocomputer_maid_bridge.ai_bridge.err.hold_phone_biocomputer"), false, false
+                ));
                 return;
             }
             BiotechCompat.AiApplyOutcome res = switch (payload.mode()) {

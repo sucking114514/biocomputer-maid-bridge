@@ -6,6 +6,7 @@ import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 import com.lingsan1225.maiddispatch.BiocomputerMaidBridge;
+import net.minecraft.network.chat.Component;
 import net.neoforged.neoforge.common.ModConfigSpec;
 
 import java.nio.charset.StandardCharsets;
@@ -52,8 +53,7 @@ public final class AiClientConfig {
         ModConfigSpec.Builder b = new ModConfigSpec.Builder();
         ENABLE_UPDATE_NOTIFICATION = b
             .comment(
-                "Whether to remind the player in chat when a new version is available on first join (modpack authors can set false to disable).",
-                "是否在首次进入世界时于聊天栏提醒新版本可用（整合包作者可设为 false 关闭）"
+                "Whether to remind the player in chat when a new version is available on first join (modpack authors can set false to disable)."
             )
             .define("enableUpdateNotification", true);
 
@@ -330,11 +330,16 @@ public final class AiClientConfig {
         }
     }
 
+    /** 用于 UI 状态条展示的脱敏 Key 预览组件，绝不泄露明文（端侧隔离安全） */
+    public static Component maskedApiKeyComponent() {
+        String key = getApiKey();
+        if (key.isEmpty()) return Component.translatable("gui.biocomputer_maid_bridge.ai_key_empty");
+        if (key.length() <= 8) return Component.literal("****");
+        return Component.literal(key.substring(0, 3) + "****" + key.substring(key.length() - 3));
+    }
+
     /** 用于 UI 状态条展示的脱敏 Key 预览，绝不泄露明文 */
     public static String maskedApiKey() {
-        String key = getApiKey();
-        if (key.isEmpty()) return "(空/本地免密)";
-        if (key.length() <= 8) return "****";
-        return key.substring(0, 3) + "****" + key.substring(key.length() - 3);
+        return maskedApiKeyComponent().getString();
     }
 }

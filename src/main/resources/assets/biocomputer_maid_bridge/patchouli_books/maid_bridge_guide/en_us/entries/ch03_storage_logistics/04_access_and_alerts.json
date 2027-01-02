@@ -7,7 +7,7 @@
     {
       "type": "patchouli:text",
       "title": "Purpose & Overview",
-      "text": "$(sec)Purpose:$() Protect your squad in multiplayer and diagnose station alerts quickly.$(br2)$(sec)Overview:$() The placer is $(hl)Admin$(); toggle Whitelist/Blacklist in $(hl)Access$(). Full storage or blocked paths flash on the LED screen (and Create Display Boards)."
+      "text": "$(sec)Purpose:$() Protect your squad in multiplayer and diagnose station alerts quickly.$(br2)$(sec)Overview:$() The placer is $(hl)Admin$(); toggle Whitelist/Blacklist in $(hl)Access$(). Full storage or blocked paths flash on the LED screen (and Create Display Boards) and ring a bell every 5 seconds until resolved or cleared."
     },
     {
       "type": "patchouli:text",

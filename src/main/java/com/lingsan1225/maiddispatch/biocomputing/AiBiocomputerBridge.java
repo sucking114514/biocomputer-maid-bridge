@@ -8,6 +8,7 @@ import com.lingsan1225.maiddispatch.phone.PhoneSyncPayloads;
 import com.lingsan1225.maiddispatch.util.BridgeSounds;
 import com.lingsan1225.maiddispatch.phone.PhoneWishData;
 import com.lingsan1225.maiddispatch.phone.ProgramPresetData;
+import com.lingsan1225.maiddispatch.phone.StationMessages;
 import com.google.gson.Gson;
 import com.google.gson.GsonBuilder;
 import com.google.gson.JsonArray;
@@ -21,6 +22,7 @@ import com.nobodiiiii.createbiotech.content.biocomputing.ComputerProgram;
 import com.nobodiiiii.createbiotech.content.biocomputing.ComputerProgramJson;
 import com.nobodiiiii.createbiotech.content.biocomputing.ComputerProgramPacket;
 import net.minecraft.core.BlockPos;
+import net.minecraft.network.chat.Component;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
@@ -60,11 +62,13 @@ public final class AiBiocomputerBridge {
             && json.getBytes(java.nio.charset.StandardCharsets.UTF_8).length <= MAX_PROGRAM_JSON_BYTES;
     }
 
-    private static String safeShortErr(@Nullable Throwable t) {
-        if (t == null) return "未知错误";
+    private static Component safeShortErr(@Nullable Throwable t) {
+        if (t == null) {
+            return Component.translatable("message.biocomputer_maid_bridge.ai_bridge.err.unknown");
+        }
         String m = t.getMessage();
         if (m == null || m.isBlank()) m = t.getClass().getSimpleName();
-        return PhoneSyncPayloads.truncateForPacket(m.replace('\r', ' ').replace('\n', ' ').trim(), 160);
+        return Component.literal(PhoneSyncPayloads.truncateForPacket(m.replace('\r', ' ').replace('\n', ' ').trim(), 160));
     }
 
     @Nullable private static final Method BE_NETWORK_METHOD;
@@ -114,9 +118,9 @@ public final class AiBiocomputerBridge {
 
     private AiBiocomputerBridge() {}
 
-    public record ContextResult(boolean ok, String error, String contextJson) {}
+    public record ContextResult(boolean ok, Component error, String contextJson) {}
 
-    public record ApplyResult(boolean ok, String message, boolean hasBackup) {}
+    public record ApplyResult(boolean ok, Component message, boolean hasBackup) {}
 
     public static void clearBackups() {
         PROGRAM_BACKUPS.clear();
@@ -136,25 +140,25 @@ public final class AiBiocomputerBridge {
     public static ContextResult buildContextSnapshot(ServerPlayer player, String contactKey) {
         PhoneWishData.ParsedContactKey parsed = PhoneWishData.parseContactKey(contactKey);
         if (parsed == null) {
-            return new ContextResult(false, "联系人键格式无效", "");
+            return new ContextResult(false, Component.translatable("message.biocomputer_maid_bridge.ai_bridge.err.invalid_contact_key"), "");
         }
         ServerLevel targetLevel = StationWarpHelper.resolveLevel(player.server, parsed.dimension());
         if (targetLevel == null || !targetLevel.isLoaded(parsed.pos())) {
-            return new ContextResult(false, "目标区块未加载，请靠近目标或加载其所在区块", "");
+            return new ContextResult(false, Component.translatable("message.biocomputer_maid_bridge.ai_bridge.err.chunk_unloaded"), "");
         }
 
         if (parsed.isStation()) {
             if (!(targetLevel.getBlockEntity(parsed.pos()) instanceof MaidRestStationBlockEntity station)) {
-                return new ContextResult(false, "目标女仆休息站不存在或已被拆除", "");
+                return new ContextResult(false, Component.translatable("message.biocomputer_maid_bridge.ai_bridge.err.station_missing"), "");
             }
             if (!station.canOperatorAccess(player.getUUID())) {
-                return new ContextResult(false, "你不在该女仆休息站的访问许可名单内", "");
+                return new ContextResult(false, Component.translatable("message.biocomputer_maid_bridge.ai_bridge.err.station_no_permission"), "");
             }
-            return new ContextResult(true, "", buildStationContextJson(targetLevel, station, contactKey));
+            return new ContextResult(true, Component.empty(), buildStationContextJson(targetLevel, station, contactKey));
         }
 
         if (!(targetLevel.getBlockEntity(parsed.pos()) instanceof ComputerBlockEntity cbe)) {
-            return new ContextResult(false, "目标能工智人不存在或已被拆除", "");
+            return new ContextResult(false, Component.translatable("message.biocomputer_maid_bridge.ai_bridge.err.biocomputer_missing"), "");
         }
         return buildBiocomputerContextJson(targetLevel, player, cbe, contactKey);
     }
@@ -199,15 +203,15 @@ public final class AiBiocomputerBridge {
         String computerKey
     ) {
         if (BE_NETWORK_METHOD == null || BE_PROGRAM_METHOD == null || NET_BLOCK_LIMIT_METHOD == null || NET_LIBRARIES_METHOD == null) {
-            return new ContextResult(false, "能工智人桥接接口不可用", "");
+            return new ContextResult(false, Component.translatable("message.biocomputer_maid_bridge.ai_bridge.err.bridge_unavailable"), "");
         }
         try {
             Object net = BE_NETWORK_METHOD.invoke(cbe);
             if (net == null) {
-                return new ContextResult(false, "能工智人网络未就绪", "");
+                return new ContextResult(false, Component.translatable("message.biocomputer_maid_bridge.ai_bridge.err.network_not_ready"), "");
             }
             if (!canPlayerEdit(cbe, net, player)) {
-                return new ContextResult(false, "你没有编辑该能工智人的权限", "");
+                return new ContextResult(false, Component.translatable("message.biocomputer_maid_bridge.ai_bridge.err.biocomputer_no_permission"), "");
             }
 
             int blockLimit = ((Number) NET_BLOCK_LIMIT_METHOD.invoke(net)).intValue();
@@ -314,10 +318,10 @@ public final class AiBiocomputerBridge {
             }
             root.add("allowedBlocks", blocksArr);
 
-            return new ContextResult(true, "", GSON.toJson(root));
+            return new ContextResult(true, Component.empty(), GSON.toJson(root));
         } catch (Throwable t) {
             BiocomputerMaidBridge.LOGGER.warn("Failed to build biocomputer AI context: {}", t.getMessage());
-            return new ContextResult(false, "读取能工智人信息失败：" + safeShortErr(t), "");
+            return new ContextResult(false, Component.translatable("message.biocomputer_maid_bridge.ai_bridge.err.read_info_failed", safeShortErr(t)), "");
         }
     }
 
@@ -331,39 +335,39 @@ public final class AiBiocomputerBridge {
         boolean startAfterSave
     ) {
         if (programJson == null || programJson.isBlank()) {
-            return new ApplyResult(false, "程序 JSON 为空", hasBackup(player.getUUID(), computerKey));
+            return new ApplyResult(false, Component.translatable("message.biocomputer_maid_bridge.ai_bridge.err.program_empty"), hasBackup(player.getUUID(), computerKey));
         }
         if (!isProgramJsonWithinLimit(programJson)) {
-            return new ApplyResult(false, "程序体积超过上限（64KB）", hasBackup(player.getUUID(), computerKey));
+            return new ApplyResult(false, Component.translatable("message.biocomputer_maid_bridge.ai_bridge.err.program_too_large"), hasBackup(player.getUUID(), computerKey));
         }
 
         PhoneWishData.ParsedContactKey parsed = PhoneWishData.parseContactKey(computerKey);
         if (parsed == null || parsed.isStation()) {
-            return new ApplyResult(false, "目标不是有效的能工智人联系人", false);
+            return new ApplyResult(false, Component.translatable("message.biocomputer_maid_bridge.ai_bridge.err.target_not_biocomputer"), false);
         }
         ServerLevel level = StationWarpHelper.resolveLevel(player.server, parsed.dimension());
         if (level == null || !level.isLoaded(parsed.pos())
             || !(level.getBlockEntity(parsed.pos()) instanceof ComputerBlockEntity cbe)) {
-            return new ApplyResult(false, "目标能工智人区块未加载或已拆除", hasBackup(player.getUUID(), computerKey));
+            return new ApplyResult(false, Component.translatable("message.biocomputer_maid_bridge.ai_bridge.err.target_chunk_unloaded"), hasBackup(player.getUUID(), computerKey));
         }
 
         if (BE_NETWORK_METHOD == null || BE_PROGRAM_METHOD == null || NET_BLOCK_LIMIT_METHOD == null
             || NET_LIBRARIES_METHOD == null || NET_SUBMIT_METHOD == null) {
-            return new ApplyResult(false, "能工智人写入接口不可用", hasBackup(player.getUUID(), computerKey));
+            return new ApplyResult(false, Component.translatable("message.biocomputer_maid_bridge.ai_bridge.err.write_unavailable"), hasBackup(player.getUUID(), computerKey));
         }
 
         try {
             Object net = BE_NETWORK_METHOD.invoke(cbe);
             if (net == null) {
-                return new ApplyResult(false, "能工智人网络未就绪", hasBackup(player.getUUID(), computerKey));
+                return new ApplyResult(false, Component.translatable("message.biocomputer_maid_bridge.ai_bridge.err.network_not_ready"), hasBackup(player.getUUID(), computerKey));
             }
             if (!canPlayerEdit(cbe, net, player)) {
-                return new ApplyResult(false, "你没有编辑该能工智人的权限", hasBackup(player.getUUID(), computerKey));
+                return new ApplyResult(false, Component.translatable("message.biocomputer_maid_bridge.ai_bridge.err.biocomputer_no_permission"), hasBackup(player.getUUID(), computerKey));
             }
 
             Optional<ComputerProgram> opt = ComputerProgramJson.fromJson(programJson);
             if (opt.isEmpty()) {
-                return new ApplyResult(false, "服务端校验失败：无法解析为合法的能工智人积木 JSON", hasBackup(player.getUUID(), computerKey));
+                return new ApplyResult(false, Component.translatable("message.biocomputer_maid_bridge.ai_bridge.err.invalid_program_json"), hasBackup(player.getUUID(), computerKey));
             }
 
             ComputerProgram rebound = opt.get().rebind(ComputerCatalog.server());
@@ -371,17 +375,17 @@ public final class AiBiocomputerBridge {
             ComputerLibrary.LibrarySet libs = (ComputerLibrary.LibrarySet) NET_LIBRARIES_METHOD.invoke(net);
 
             if (!rebound.fits(blockLimit)) {
-                return new ApplyResult(false, "算力不足：程序超出该能工智人步数上限（" + blockLimit + "）", hasBackup(player.getUUID(), computerKey));
+                return new ApplyResult(false, Component.translatable("message.biocomputer_maid_bridge.ai_bridge.err.block_limit", blockLimit), hasBackup(player.getUUID(), computerKey));
             }
             ComputerBlockDefinition unavail = rebound.firstUnavailable(libs);
             if (unavail != null) {
-                String msg = unavail.missing()
-                    ? ("包含未注册的积木：" + unavail.id())
-                    : ("缺少支持库导致积木不可用：" + unavail.id());
+                Component msg = unavail.missing()
+                    ? Component.translatable("message.biocomputer_maid_bridge.ai_bridge.err.unregistered_block", unavail.id().toString())
+                    : Component.translatable("message.biocomputer_maid_bridge.ai_bridge.err.missing_library_block", unavail.id().toString());
                 return new ApplyResult(false, msg, hasBackup(player.getUUID(), computerKey));
             }
             if (startAfterSave && rebound.hasEmptyInputs()) {
-                return new ApplyResult(false, "程序存在未填空的输入槽，无法直接启动（可先仅写入再手动补充）", hasBackup(player.getUUID(), computerKey));
+                return new ApplyResult(false, Component.translatable("message.biocomputer_maid_bridge.ai_bridge.err.empty_inputs"), hasBackup(player.getUUID(), computerKey));
             }
 
             // 覆盖前自动备份旧拼图，方便一键回滚（控制总备份容量上限，防止长期运行内存膨胀）
@@ -408,21 +412,21 @@ public final class AiBiocomputerBridge {
                 ? er : ComputerProgramPacket.EditResult.REJECTED;
 
             if (editRes == ComputerProgramPacket.EditResult.ACCEPTED || editRes == ComputerProgramPacket.EditResult.SYNC) {
-                String okMsg = startAfterSave
-                    ? "已通过服务端校验，成功写入能工智人并启动运行！（旧程序已自动备份，可随时回滚）"
-                    : "已通过服务端校验并写入能工智人！（旧程序已自动备份，可随时回滚）";
+                Component okComp = Component.translatable(startAfterSave
+                    ? "message.biocomputer_maid_bridge.ai_bridge.apply_and_run_ok"
+                    : "message.biocomputer_maid_bridge.ai_bridge.apply_save_ok");
                 PhoneWishData.get(player.serverLevel()).pushDirectNotification(
-                    player.serverLevel(), player.getUUID(), computerKey, "【AI 编程助手】", okMsg, false
+                    player.serverLevel(), player.getUUID(), computerKey, StationMessages.aiCoderSender(), okComp, false
                 );
                 BridgeSounds.playSuccess(player);
-                return new ApplyResult(true, okMsg, hasBackup(player.getUUID(), computerKey));
+                return new ApplyResult(true, okComp, hasBackup(player.getUUID(), computerKey));
             }
 
-            String errMsg = describeEditResult(editRes);
+            Component errMsg = describeEditResult(editRes);
             return new ApplyResult(false, errMsg, hasBackup(player.getUUID(), computerKey));
         } catch (Throwable t) {
             BiocomputerMaidBridge.LOGGER.warn("Failed to apply AI program to {}: {}", computerKey, t.getMessage());
-            return new ApplyResult(false, "写入能工智人时发生异常：" + safeShortErr(t), hasBackup(player.getUUID(), computerKey));
+            return new ApplyResult(false, Component.translatable("message.biocomputer_maid_bridge.ai_bridge.err.apply_exception", safeShortErr(t)), hasBackup(player.getUUID(), computerKey));
         }
     }
 
@@ -433,17 +437,17 @@ public final class AiBiocomputerBridge {
         String key = backupKey(player.getUUID(), computerKey);
         String oldJson = PROGRAM_BACKUPS.get(key);
         if (oldJson == null || oldJson.isBlank()) {
-            return new ApplyResult(false, "暂无可回滚的旧程序备份", false);
+            return new ApplyResult(false, Component.translatable("message.biocomputer_maid_bridge.ai_bridge.err.backup_none"), false);
         }
         ApplyResult res = applyProgramWithoutRebackup(player, computerKey, oldJson);
         if (res.ok()) {
             PROGRAM_BACKUPS.remove(key);
+            Component okComp = Component.translatable("message.biocomputer_maid_bridge.ai_bridge.rollback_ok");
             PhoneWishData.get(player.serverLevel()).pushDirectNotification(
-                player.serverLevel(), player.getUUID(), computerKey, "【AI 编程助手】",
-                "已成功回滚至 AI 覆盖前的旧程序！", false
+                player.serverLevel(), player.getUUID(), computerKey, StationMessages.aiCoderSender(), okComp, false
             );
             BridgeSounds.playSuccess(player);
-            return new ApplyResult(true, "已成功回滚至 AI 覆盖前的旧程序！", false);
+            return new ApplyResult(true, okComp, false);
         }
         return res;
     }
@@ -451,30 +455,30 @@ public final class AiBiocomputerBridge {
     private static ApplyResult applyProgramWithoutRebackup(ServerPlayer player, String computerKey, String programJson) {
         PhoneWishData.ParsedContactKey parsed = PhoneWishData.parseContactKey(computerKey);
         if (parsed == null || parsed.isStation()) {
-            return new ApplyResult(false, "目标不是有效的能工智人联系人", true);
+            return new ApplyResult(false, Component.translatable("message.biocomputer_maid_bridge.ai_bridge.err.target_not_biocomputer"), true);
         }
         ServerLevel level = StationWarpHelper.resolveLevel(player.server, parsed.dimension());
         if (level == null || !level.isLoaded(parsed.pos())
             || !(level.getBlockEntity(parsed.pos()) instanceof ComputerBlockEntity cbe)) {
-            return new ApplyResult(false, "目标能工智人区块未加载或已拆除", true);
+            return new ApplyResult(false, Component.translatable("message.biocomputer_maid_bridge.ai_bridge.err.target_chunk_unloaded"), true);
         }
         try {
             Object net = BE_NETWORK_METHOD.invoke(cbe);
             if (net == null || !canPlayerEdit(cbe, net, player)) {
-                return new ApplyResult(false, "你没有编辑该能工智人的权限", true);
+                return new ApplyResult(false, Component.translatable("message.biocomputer_maid_bridge.ai_bridge.err.biocomputer_no_permission"), true);
             }
             Optional<ComputerProgram> opt = ComputerProgramJson.fromJson(programJson);
             if (opt.isEmpty()) {
-                return new ApplyResult(false, "备份程序解析失败", false);
+                return new ApplyResult(false, Component.translatable("message.biocomputer_maid_bridge.ai_bridge.err.rollback_backup_parse_failed"), false);
             }
             ComputerProgram rebound = opt.get().rebind(ComputerCatalog.server());
             Object resObj = NET_SUBMIT_METHOD.invoke(net, cbe, player, rebound, ComputerProgramPacket.Action.SAVE);
             if (resObj == ComputerProgramPacket.EditResult.ACCEPTED || resObj == ComputerProgramPacket.EditResult.SYNC) {
-                return new ApplyResult(true, "已回滚", false);
+                return new ApplyResult(true, Component.translatable("message.biocomputer_maid_bridge.ai_bridge.rollback_ok"), false);
             }
-            return new ApplyResult(false, "回滚被拒绝：" + resObj, true);
+            return new ApplyResult(false, Component.translatable("message.biocomputer_maid_bridge.ai_bridge.err.rollback_rejected", String.valueOf(resObj)), true);
         } catch (Throwable t) {
-            return new ApplyResult(false, "回滚失败：" + safeShortErr(t), true);
+            return new ApplyResult(false, Component.translatable("message.biocomputer_maid_bridge.ai_bridge.err.rollback_failed", safeShortErr(t)), true);
         }
     }
 
@@ -490,17 +494,17 @@ public final class AiBiocomputerBridge {
     ) {
         boolean hasBk = hasBackup(player.getUUID(), computerKey);
         if (!isProgramJsonWithinLimit(programJson)) {
-            return new ApplyResult(false, "程序 JSON 无效或体积超限（64KB）", hasBk);
+            return new ApplyResult(false, Component.translatable("message.biocomputer_maid_bridge.ai_bridge.err.preset_invalid_json"), hasBk);
         }
         Optional<ComputerProgram> parsed = ComputerProgramJson.fromJson(programJson);
         if (parsed.isEmpty()) {
-            return new ApplyResult(false, "无法解析为合法的能工智人程序，未保存预设", hasBk);
+            return new ApplyResult(false, Component.translatable("message.biocomputer_maid_bridge.ai_bridge.err.preset_parse_failed"), hasBk);
         }
         String canonicalJson = ComputerProgramJson.toJson(parsed.get().rebind(ComputerCatalog.server()));
         String name = rawName == null ? "" : rawName.trim();
-        if (name.isBlank()) name = "AI方案-" + (player.serverLevel().getGameTime() % 10000);
+        if (name.isBlank()) name = ProgramPresetData.DEFAULT_AI_NAME_PREFIX + (player.serverLevel().getGameTime() % 10000);
         if (name.length() > 36) name = name.substring(0, 36);
-        String desc = rawDesc == null ? "由 Progravity OS AI 助手生成" : rawDesc.trim();
+        String desc = rawDesc == null ? ProgramPresetData.DEFAULT_AI_DESC_TOKEN : rawDesc.trim();
         if (desc.length() > 96) desc = desc.substring(0, 96);
 
         ProgramPresetData store = ProgramPresetData.get(player.serverLevel());
@@ -510,18 +514,29 @@ public final class AiBiocomputerBridge {
         }
         if (store.hasCustomPreset(name)
             && !store.canModifyCustomPreset(name, player.getUUID(), player.getGameProfile().getName(), player.hasPermissions(2))) {
-            return new ApplyResult(false, "预设名「" + name + "」已被其他玩家占用", hasBk);
+            return new ApplyResult(
+                false,
+                Component.translatable("message.biocomputer_maid_bridge.ai_bridge.err.preset_name_taken", ProgramPresetData.displayNameComponent(name)),
+                hasBk
+            );
         }
         if (!store.hasCustomPreset(name) && store.customPresetCount() >= ProgramPresetData.MAX_CUSTOM_PRESETS) {
-            return new ApplyResult(false, "自建预设数量已达上限（" + ProgramPresetData.MAX_CUSTOM_PRESETS + "）", hasBk);
+            return new ApplyResult(
+                false,
+                Component.translatable("message.biocomputer_maid_bridge.ai_bridge.err.preset_limit", ProgramPresetData.MAX_CUSTOM_PRESETS),
+                hasBk
+            );
         }
         store.saveCustomPreset(name, desc, player.getGameProfile().getName(), player.getUUID(), canonicalJson);
-        String msg = "已将 AI 方案保存至程序预设库：「" + name + "」";
+        Component okComp = Component.translatable(
+            "message.biocomputer_maid_bridge.ai_bridge.preset_saved",
+            ProgramPresetData.displayNameComponent(name)
+        );
         PhoneWishData.get(player.serverLevel()).pushDirectNotification(
-            player.serverLevel(), player.getUUID(), computerKey, "【AI 编程助手】", msg, false
+            player.serverLevel(), player.getUUID(), computerKey, StationMessages.aiCoderSender(), okComp, false
         );
         BridgeSounds.playSuccess(player);
-        return new ApplyResult(true, msg, hasBk);
+        return new ApplyResult(true, okComp, hasBk);
     }
 
     private static boolean canPlayerEdit(ComputerBlockEntity cbe, Object net, ServerPlayer player) throws Exception {
@@ -534,14 +549,14 @@ public final class AiBiocomputerBridge {
         return true;
     }
 
-    private static String describeEditResult(ComputerProgramPacket.EditResult res) {
+    private static Component describeEditResult(ComputerProgramPacket.EditResult res) {
         return switch (res) {
-            case BLOCK_LIMIT -> "算力不足：超出该能工智人步数上限";
-            case LIBRARY_LOCKED -> "缺少支持库：该能工智人未解锁程序中的部分积木";
-            case INCOMPLETE -> "程序存在未填空的输入槽，无法直接启动";
-            case STOCK_LINK_REQUIRED -> "程序引用了未绑定的库存网链接";
-            case CONFLICT -> "程序版本冲突，请重试";
-            default -> "能工智人拒绝写入该程序（" + res.name() + "）";
+            case BLOCK_LIMIT -> Component.translatable("message.biocomputer_maid_bridge.ai_bridge.err.edit_block_limit");
+            case LIBRARY_LOCKED -> Component.translatable("message.biocomputer_maid_bridge.ai_bridge.err.edit_library_locked");
+            case INCOMPLETE -> Component.translatable("message.biocomputer_maid_bridge.ai_bridge.err.edit_incomplete");
+            case STOCK_LINK_REQUIRED -> Component.translatable("message.biocomputer_maid_bridge.ai_bridge.err.edit_stock_link_required");
+            case CONFLICT -> Component.translatable("message.biocomputer_maid_bridge.ai_bridge.err.edit_conflict");
+            default -> Component.translatable("message.biocomputer_maid_bridge.ai_bridge.err.edit_rejected", res.name());
         };
     }
 }

@@ -15,6 +15,7 @@ import net.minecraft.client.renderer.LevelRenderer;
 import net.minecraft.client.renderer.MultiBufferSource;
 import net.minecraft.client.renderer.RenderType;
 import net.minecraft.core.BlockPos;
+import net.minecraft.network.chat.Component;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.item.ItemStack;
@@ -245,15 +246,20 @@ public final class FactoryCardWorldRenderer {
 
         GuiGraphics g = event.getGuiGraphics();
         Font font = mc.font;
-        String recipeTitle = spec.displayTitle();
+        String recipeTitle = spec.displayTitleComponent().getString();
 
         // 计算内容行与尺寸
         List<PortItemEntry> itemRows = new ArrayList<>();
         List<String> headerBadges = new ArrayList<>();
         int accentRgb = matched.getFirst().colorRgb();
 
+        String roleOutput = Component.translatable("gui.biocomputer_maid_bridge.factory_hud.role_output").getString();
+        String roleInput = Component.translatable("gui.biocomputer_maid_bridge.factory_hud.role_input").getString();
+        String reusableQty = Component.translatable("gui.biocomputer_maid_bridge.factory_hud.qty_reusable").getString();
+        String emptyItemsLine = Component.translatable("gui.biocomputer_maid_bridge.factory_hud.empty_items").getString();
+
         for (MatchedPort mp : matched) {
-            String role = mp.isOutput() ? "产物口" : "原料口";
+            String role = mp.isOutput() ? roleOutput : roleInput;
             headerBadges.add("[" + mp.binding().code() + "] " + role);
             for (PortItemEntry e : mp.binding().items()) {
                 if (e.hasItem()) itemRows.add(e);
@@ -261,20 +267,20 @@ public final class FactoryCardWorldRenderer {
         }
 
         String headerLine = String.join(" / ", headerBadges);
-        String subLine = "配方：" + recipeTitle;
-        String hintLine = "左键取消绑定 · 右键空气编辑";
+        String subLine = Component.translatable("gui.biocomputer_maid_bridge.factory_hud.recipe", recipeTitle).getString();
+        String hintLine = Component.translatable("gui.biocomputer_maid_bridge.factory_hud.hint").getString();
 
         int maxW = Math.max(font.width(headerLine) + 12, Math.max(font.width(subLine), font.width(hintLine)));
         if (itemRows.isEmpty()) {
-            maxW = Math.max(maxW, font.width("待配置物品（右键空气编辑）"));
+            maxW = Math.max(maxW, font.width(emptyItemsLine));
         } else {
             for (PortItemEntry e : itemRows) {
-                String txt = e.stack().getHoverName().getString() + " ×" + (e.reusable() ? "可复用" : e.count());
+                String txt = e.stack().getHoverName().getString() + " " + (e.reusable() ? reusableQty : ("×" + e.count()));
                 maxW = Math.max(maxW, 20 + font.width(txt));
             }
         }
 
-        int boxW = Math.min(210, maxW + 16);
+        int boxW = Math.min(224, maxW + 16);
         int itemsH = itemRows.isEmpty() ? 13 : (Math.min(4, itemRows.size()) * 17);
         int boxH = 14 + 12 + itemsH + 14;
 
@@ -289,22 +295,30 @@ public final class FactoryCardWorldRenderer {
         g.fill(bx, by, bx + 3, by + boxH, borderCol);
         g.renderOutline(bx, by, boxW, boxH, (0xAA000000 | accentRgb));
 
+        int maxInnerW = boxW - 14;
         // 标题行（容器代号与角色）
-        g.drawString(font, headerLine, bx + 8, by + 5, 0xFF000000 | accentRgb, true);
+        String drawHeader = font.width(headerLine) > maxInnerW ? font.plainSubstrByWidth(headerLine, maxInnerW - 6) + "…" : headerLine;
+        g.drawString(font, drawHeader, bx + 8, by + 5, 0xFF000000 | accentRgb, true);
         // 配方名
-        g.drawString(font, subLine, bx + 8, by + 16, 0xFFE6DEC8, false);
+        String drawSub = font.width(subLine) > maxInnerW ? font.plainSubstrByWidth(subLine, maxInnerW - 6) + "…" : subLine;
+        g.drawString(font, drawSub, bx + 8, by + 16, 0xFFE6DEC8, false);
 
         // 物品列表
         int curY = by + 28;
         if (itemRows.isEmpty()) {
-            g.drawString(font, "待配置物品（右键空气编辑）", bx + 8, curY + 1, 0xFFA5ADB8, false);
+            String drawEmpty = font.width(emptyItemsLine) > maxInnerW ? font.plainSubstrByWidth(emptyItemsLine, maxInnerW - 6) + "…" : emptyItemsLine;
+            g.drawString(font, drawEmpty, bx + 8, curY + 1, 0xFFA5ADB8, false);
         } else {
             for (int i = 0; i < Math.min(4, itemRows.size()); i++) {
                 PortItemEntry e = itemRows.get(i);
                 g.renderItem(e.stack(), bx + 7, curY - 1);
                 String name = e.stack().getHoverName().getString();
-                String qty = e.reusable() ? "×可复用" : ("×" + e.count());
+                String qty = e.reusable() ? reusableQty : ("×" + e.count());
                 int qtyColor = e.reusable() ? 0xFF5CE6C8 : 0xFFFFE082;
+                int maxNameW = Math.max(24, boxW - 34 - font.width(qty));
+                if (font.width(name) > maxNameW) {
+                    name = font.plainSubstrByWidth(name, Math.max(16, maxNameW - 6)) + "…";
+                }
                 g.drawString(font, name, bx + 26, curY + 3, 0xFFF2F2F2, false);
                 g.drawString(font, qty, bx + 28 + font.width(name), curY + 3, qtyColor, false);
                 curY += 17;
@@ -312,6 +326,7 @@ public final class FactoryCardWorldRenderer {
         }
 
         // 底部提示
-        g.drawString(font, hintLine, bx + 8, by + boxH - 11, 0xFF8C96A4, false);
+        String drawHint = font.width(hintLine) > maxInnerW ? font.plainSubstrByWidth(hintLine, maxInnerW - 6) + "…" : hintLine;
+        g.drawString(font, drawHint, bx + 8, by + boxH - 11, 0xFF8C96A4, false);
     }
 }

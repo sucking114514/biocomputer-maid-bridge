@@ -12,6 +12,7 @@ import com.github.tartaricacid.touhoulittlemaid.entity.passive.EntityMaid;
 import com.simibubi.create.api.behaviour.display.DisplaySource;
 import com.simibubi.create.content.logistics.filter.FilterItemStack;
 import net.minecraft.core.BlockPos;
+import net.minecraft.network.chat.Component;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.item.ItemStack;
@@ -115,7 +116,7 @@ public final class CreateCompat {
         return FactoryHolder.extractPanelRecipeOutputAt(level, pos);
     }
 
-    public record FactoryOrderOutcome(boolean ordered, String detail) {}
+    public record FactoryOrderOutcome(boolean ordered, Component detail) {}
 
     public static FactoryOrderOutcome tryOrderFromCreateNetwork(
         ServerLevel stationLevel,
@@ -124,7 +125,7 @@ public final class CreateCompat {
         int neededCount
     ) {
         if (!ModCompat.isCreateLoaded()) {
-            return new FactoryOrderOutcome(false, "未安装机械动力");
+            return new FactoryOrderOutcome(false, Component.translatable("message.biocomputer_maid_bridge.job.craft.create_not_loaded"));
         }
         return FactoryHolder.tryOrder(stationLevel, station, wanted, neededCount);
     }

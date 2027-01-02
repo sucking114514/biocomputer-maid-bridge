@@ -2,6 +2,7 @@ package com.lingsan1225.maiddispatch.maid;
 
 import net.minecraft.core.component.DataComponents;
 import net.minecraft.nbt.CompoundTag;
+import net.minecraft.network.chat.Component;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.component.CustomData;
 import org.jetbrains.annotations.Nullable;
@@ -23,6 +24,8 @@ public record BackpackCourierBinding(
     int upgradeSlots
 ) {
     public static final String ROOT_KEY = "MaidBridgeCourierBackpack";
+    /** 未命名精妙背包 ASCII 规范标签 token（展示层按客户端语言翻译） */
+    public static final String DEFAULT_BACKPACK_LABEL_TOKEN = "@sophisticated_backpack";
 
     public static void bind(
         ItemStack ioStack,
@@ -95,6 +98,24 @@ public record BackpackCourierBinding(
     }
 
     public String displayBackpackLabel() {
-        return (backpackName == null || backpackName.isBlank()) ? "精妙背包" : backpackName;
+        return (backpackName == null || backpackName.isBlank()) ? DEFAULT_BACKPACK_LABEL_TOKEN : backpackName;
+    }
+
+    public Component displayBackpackComponent() {
+        return (backpackName == null || backpackName.isBlank())
+            ? Component.translatable("message.biocomputer_maid_bridge.courier.default_backpack_name")
+            : Component.literal(backpackName);
+    }
+
+    /**
+     * 将存储/同步的背包隙间标签转换为本地化展示组件：
+     * - 空值或 {@link #DEFAULT_BACKPACK_LABEL_TOKEN} 映射为默认背包名称翻译键；
+     * - 其余标签交由 {@link StandardIoTag#displayComponent(String)} 处理标准隙间标签或原样保留。
+     */
+    public static Component displayLabelComponent(@Nullable String rawLabel) {
+        if (rawLabel == null || rawLabel.isBlank() || DEFAULT_BACKPACK_LABEL_TOKEN.equals(rawLabel.trim())) {
+            return Component.translatable("message.biocomputer_maid_bridge.courier.default_backpack_name");
+        }
+        return StandardIoTag.displayComponent(rawLabel);
     }
 }

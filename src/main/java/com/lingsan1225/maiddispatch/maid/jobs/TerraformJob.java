@@ -9,6 +9,7 @@ import com.github.tartaricacid.touhoulittlemaid.entity.passive.EntityMaid;
 import com.github.tartaricacid.touhoulittlemaid.init.InitEntities;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.network.chat.Component;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.item.BlockItem;
@@ -94,17 +95,17 @@ public final class TerraformJob {
             HiddenJobSupport.ToolPrepResult prep = HiddenJobSupport.prepareToolForBlock(level, station, maid, order, state);
             if (!prep.ready()) {
                 breakTracker.clear(level, maid);
-                String toolName = prep.missingKind() != null ? prep.missingKind().displayName() : "对应工具";
-                String blockName = state.getBlock().getName().getString();
-                String msg;
+                Component toolComp = HiddenJobSupport.ToolKind.displayComponentOrGeneric(prep.missingKind());
+                Component blockComp = state.getBlock().getName();
+                Component msg;
                 if (prep.missingKind() == HiddenJobSupport.ToolKind.SHEARS) {
-                    msg = "已开启「剪草叶」模式，但女仆与工作区均缺少可用剪刀且无法自动合成，已停工回座！";
+                    msg = Component.translatable("message.biocomputer_maid_bridge.job.terraform.missing_shears");
                 } else if (prep.insufficientTier()) {
-                    msg = "整地女仆遇到「" + blockName + "」，需要更高级别的" + toolName + "且工作区无法自动合成，已停工回座！";
+                    msg = Component.translatable("message.biocomputer_maid_bridge.job.terraform.low_tier_tool", blockComp, toolComp);
                 } else {
-                    msg = "整地女仆遇到需要" + toolName + "的方块「" + blockName + "」，但背包与工作区均缺少且无法自动合成，已停工回座！";
+                    msg = Component.translatable("message.biocomputer_maid_bridge.job.terraform.missing_tool", toolComp, blockComp);
                 }
-                HiddenJobSupport.triggerShortageAbort(level, station, maid, order, toolName, msg);
+                HiddenJobSupport.triggerShortageAbort(level, station, maid, order, toolComp, msg);
                 return StepResult.FAILED;
             }
 
@@ -163,12 +164,19 @@ public final class TerraformJob {
     ) {
         ItemStack fillTemplate = resolveFillTemplate(level, order);
         if (fillTemplate.isEmpty() || !(fillTemplate.getItem() instanceof BlockItem blockItem)) {
-            HiddenJobSupport.notifyPhone(level, station, order, "平铺填坑未指定有效的方块物品，请用「设派单物品」积木或手机底部附件栏指定方块！", true);
+            HiddenJobSupport.notifyPhone(
+                level, station, order,
+                Component.translatable("message.biocomputer_maid_bridge.job.terraform.fill_invalid_block"),
+                true
+            );
             return StepResult.FAILED;
         }
         if (!CraftingBridgeService.isPlainIngredientStack(fillTemplate)) {
-            HiddenJobSupport.notifyPhone(level, station, order,
-                "平铺填坑不支持携带容器内容或特殊组件数据的方块（" + fillTemplate.getHoverName().getString() + "），请改用普通建筑方块！", true);
+            HiddenJobSupport.notifyPhone(
+                level, station, order,
+                Component.translatable("message.biocomputer_maid_bridge.job.terraform.fill_plain_only", fillTemplate.getHoverName()),
+                true
+            );
             return StepResult.FAILED;
         }
         Item fillItem = blockItem;
@@ -265,10 +273,13 @@ public final class TerraformJob {
                 }
                 if (consumedBlock.isEmpty()) {
                     if (pulled.isEmpty()) {
-                        String blockName = blockItem.getDescription().getString();
+                        Component blockComp = blockItem.getDescription();
                         HiddenJobSupport.triggerShortageAbort(
-                            level, station, maid, order, blockName,
-                            "平铺填坑材料不足（缺少「" + blockName + "」且工作区无法自动合成），剩余 " + workQueue.size() + " 格未完成，已停工回座！"
+                            level, station, maid, order, blockComp,
+                            Component.translatable(
+                                "message.biocomputer_maid_bridge.job.terraform.fill_missing_block",
+                                blockComp, workQueue.size()
+                            )
                         );
                         return StepResult.FAILED;
                     }

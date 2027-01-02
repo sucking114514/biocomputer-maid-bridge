@@ -16,6 +16,7 @@ import net.minecraft.core.Direction;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.ListTag;
 import net.minecraft.nbt.Tag;
+import net.minecraft.network.chat.Component;
 import net.minecraft.resources.ResourceKey;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.Containers;
@@ -125,6 +126,13 @@ public final class SchematicBuildManager {
             this.schematicName = schematicName;
         }
 
+        public Component displayNameComponent() {
+            if (schematicName == null || schematicName.isBlank() || "schematic".equals(schematicName)) {
+                return Component.translatable("message.biocomputer_maid_bridge.job.schematic.default_name");
+            }
+            return Component.literal(schematicName);
+        }
+
         public boolean isInsideHorizontalBounds(BlockPos p) {
             return p.getX() >= minX && p.getX() <= maxX && p.getZ() >= minZ && p.getZ() <= maxZ;
         }
@@ -211,7 +219,11 @@ public final class SchematicBuildManager {
         }
 
         UUID jobId = UUID.randomUUID();
-        BuildSession session = new BuildSession(jobId, level.dimension(), schematicName == null || schematicName.isBlank() ? "蓝图" : schematicName);
+        BuildSession session = new BuildSession(
+            jobId,
+            level.dimension(),
+            schematicName == null || schematicName.isBlank() ? "schematic" : schematicName
+        );
         final BlockPos effectiveAnchor = anchor.immutable();
 
         Map<BlockPos, BuildBlockEntry> byPos = new LinkedHashMap<>();
@@ -499,12 +511,14 @@ public final class SchematicBuildManager {
                     session.clearClaims.remove(clearPos);
                     if (!session.abortedForShortage) {
                         session.abortedForShortage = true;
-                        String toolName = prep.missingKind() != null ? prep.missingKind().displayName() : "对应工具";
-                        String blockName = cur.getBlock().getName().getString();
-                        String msg = prep.insufficientTier()
-                            ? "蓝图「" + session.schematicName + "」清障遇到「" + blockName + "」，需要更高级别的" + toolName + "且工作区无法自动合成，已停工回座！"
-                            : "蓝图「" + session.schematicName + "」清障缺少可用" + toolName + "且工作区无法自动合成，已停工回座！";
-                        HiddenJobSupport.triggerShortageAbort(level, station, maid, order, toolName, msg);
+                        Component toolComp = HiddenJobSupport.ToolKind.displayComponentOrGeneric(prep.missingKind());
+                        Component blockComp = cur.getBlock().getName();
+                        Component msg = prep.insufficientTier()
+                            ? Component.translatable("message.biocomputer_maid_bridge.job.schematic.clear_low_tier_tool",
+                                session.displayNameComponent(), blockComp, toolComp)
+                            : Component.translatable("message.biocomputer_maid_bridge.job.schematic.clear_missing_tool",
+                                session.displayNameComponent(), toolComp);
+                        HiddenJobSupport.triggerShortageAbort(level, station, maid, order, toolComp, msg);
                     }
                 }
                 return StepResult.FAILED;
@@ -584,14 +598,17 @@ public final class SchematicBuildManager {
                         return StepResult.CONTINUE;
                     }
                     // 合成失败（或异步工厂超时未出货）：立即放弃任务并触发统一告警，不再无限挂起
-                    String missingName = resolveFirstMissingItemName(level, station, maid, order.ioTag(), entry.requiredItems, opId);
+                    Component missingItem = resolveFirstMissingItemComponent(level, station, maid, order.ioTag(), entry.requiredItems, opId);
                     synchronized (session) {
                         entry.claimedBy = null;
                         if (!session.abortedForShortage) {
                             session.abortedForShortage = true;
                             HiddenJobSupport.triggerShortageAbort(
-                                level, station, maid, order, missingName,
-                                "蓝图「" + session.schematicName + "」缺少材料「" + missingName + "」且工作区无法自动合成，已停工回座！"
+                                level, station, maid, order, missingItem,
+                                Component.translatable(
+                                    "message.biocomputer_maid_bridge.job.schematic.missing_material",
+                                    session.displayNameComponent(), missingItem
+                                )
                             );
                         }
                     }
@@ -602,14 +619,17 @@ public final class SchematicBuildManager {
 
             List<ItemStack> consumedMaterials = consumeAllMaterials(level, station, maid, order.ioTag(), entry.requiredItems, opId);
             if (consumedMaterials == null) {
-                String missingName = resolveFirstMissingItemName(level, station, maid, order.ioTag(), entry.requiredItems, opId);
+                Component missingItem = resolveFirstMissingItemComponent(level, station, maid, order.ioTag(), entry.requiredItems, opId);
                 synchronized (session) {
                     entry.claimedBy = null;
                     if (!session.abortedForShortage) {
                         session.abortedForShortage = true;
                         HiddenJobSupport.triggerShortageAbort(
-                            level, station, maid, order, missingName,
-                            "蓝图「" + session.schematicName + "」缺少材料「" + missingName + "」且工作区无法自动合成，已停工回座！"
+                            level, station, maid, order, missingItem,
+                            Component.translatable(
+                                "message.biocomputer_maid_bridge.job.schematic.missing_material",
+                                session.displayNameComponent(), missingItem
+                            )
                         );
                     }
                 }
@@ -656,12 +676,20 @@ public final class SchematicBuildManager {
                         level,
                         station,
                         order,
-                        "蓝图「" + session.schematicName + "」施工结束：已放置 " + placedCount + "/" + totalEntries
-                            + " 格，跳过 " + session.skippedCount + " 格（受领地/世界边界保护无法放置，材料已退回）！",
+                        Component.translatable(
+                            "message.biocomputer_maid_bridge.job.schematic.done_with_skipped",
+                            session.displayNameComponent(), placedCount, totalEntries, session.skippedCount
+                        ),
                         true
                     );
                 } else {
-                    HiddenJobSupport.notifyPhone(level, station, order, "蓝图「" + session.schematicName + "」已全部建造完毕！");
+                    HiddenJobSupport.notifyPhone(
+                        level,
+                        station,
+                        order,
+                        Component.translatable("message.biocomputer_maid_bridge.job.schematic.done", session.displayNameComponent()),
+                        false
+                    );
                 }
             }
         }
@@ -847,7 +875,7 @@ public final class SchematicBuildManager {
         return 32.0;
     }
 
-    private static String resolveFirstMissingItemName(
+    private static Component resolveFirstMissingItemComponent(
         ServerLevel level,
         MaidRestStationBlockEntity station,
         EntityMaid maid,
@@ -862,10 +890,12 @@ public final class SchematicBuildManager {
             int have = HiddenJobSupport.countInMaid(maid, matcher)
                 + HiddenJobSupport.countInStationWithdrawIO(level, station, ioTag, matcher, operatorId);
             if (have < need) {
-                return req.stack.getHoverName().getString();
+                return req.stack.getHoverName();
             }
         }
-        return reqs.isEmpty() ? "建筑材料" : reqs.getFirst().stack.getHoverName().getString();
+        return reqs.isEmpty()
+            ? Component.translatable("message.biocomputer_maid_bridge.job.schematic.building_material")
+            : reqs.getFirst().stack.getHoverName();
     }
 
     @Nullable
@@ -1247,35 +1277,5 @@ public final class SchematicBuildManager {
             }
             session.tempScaffolds.clear();
         }
-    }
-
-    private static Map<String, Integer> collectMissingSummary(BuildSession session) {
-        Map<String, Integer> missing = new LinkedHashMap<>();
-        synchronized (session) {
-            for (BuildBlockEntry e : session.buildEntries) {
-                if (!e.placed && !e.skipped && e.missingMaterial) {
-                    for (ItemRequirement.StackRequirement req : e.requiredItems) {
-                        String name = req.stack.getHoverName().getString();
-                        missing.merge(name, Math.max(1, req.stack.getCount()), Integer::sum);
-                    }
-                }
-            }
-        }
-        return missing;
-    }
-
-    private static String formatMissingList(Map<String, Integer> missing) {
-        StringBuilder sb = new StringBuilder();
-        int shown = 0;
-        for (Map.Entry<String, Integer> e : missing.entrySet()) {
-            if (shown > 0) sb.append("、");
-            if (shown >= 5) {
-                sb.append("等 ").append(missing.size()).append(" 种");
-                break;
-            }
-            sb.append(e.getKey()).append("×").append(e.getValue());
-            shown++;
-        }
-        return sb.toString();
     }
 }

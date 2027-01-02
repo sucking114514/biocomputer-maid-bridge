@@ -13,6 +13,7 @@ import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.ListTag;
+import net.minecraft.network.chat.Component;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.tags.ItemTags;
@@ -82,9 +83,10 @@ public final class CombatSupportService {
 
     public record LostGearReleaseResult(
         int releasedCount,
-        List<String> lostDetails
+        List<String> lostDetails,
+        List<Component> lostDetailComponents
     ) {
-        public static final LostGearReleaseResult EMPTY = new LostGearReleaseResult(0, List.of());
+        public static final LostGearReleaseResult EMPTY = new LostGearReleaseResult(0, List.of(), List.of());
     }
 
     public record ReturnGearResult(
@@ -104,9 +106,13 @@ public final class CombatSupportService {
         int remainingOnMaidCount,
         boolean armoryUnavailable,
         List<String> lostDetails,
-        List<String> remainingOnMaidDetails
+        List<String> remainingOnMaidDetails,
+        List<Component> lostDetailComponents,
+        List<Component> remainingOnMaidDetailComponents
     ) {
-        public static final SelfHealResult EMPTY = new SelfHealResult(0, 0, 0, 0, false, List.of(), List.of());
+        public static final SelfHealResult EMPTY = new SelfHealResult(
+            0, 0, 0, 0, false, List.of(), List.of(), List.of(), List.of()
+        );
     }
 
     public record EquipArmoryResult(
@@ -116,10 +122,12 @@ public final class CombatSupportService {
         int remainingUnreturnedCount,
         String blockReason,
         List<String> lostDetails,
-        List<String> unreturnedDetails
+        List<String> unreturnedDetails,
+        List<Component> lostDetailComponents,
+        List<Component> unreturnedDetailComponents
     ) {
         public EquipArmoryResult(int equippedParts, int recoveredCount, int lostReleasedCount, String blockReason) {
-            this(equippedParts, recoveredCount, lostReleasedCount, 0, blockReason, List.of(), List.of());
+            this(equippedParts, recoveredCount, lostReleasedCount, 0, blockReason, List.of(), List.of(), List.of(), List.of());
         }
     }
 
@@ -150,11 +158,17 @@ public final class CombatSupportService {
         "head", "chest", "legs", "feet", "mainhand", "offhand", "ammo"
     };
 
-    public record SlotValidationResult(boolean valid, String rejectReason) {
-        public static final SlotValidationResult OK = new SlotValidationResult(true, "");
+    public record SlotValidationResult(boolean valid, String rejectReason, Component rejectComponent) {
+        public static final SlotValidationResult OK = new SlotValidationResult(true, "", Component.empty());
+
+        public static SlotValidationResult fail(Component reason) {
+            Component safe = reason == null ? Component.empty() : reason;
+            return new SlotValidationResult(false, safe.getString(), safe);
+        }
 
         public static SlotValidationResult fail(String reason) {
-            return new SlotValidationResult(false, reason);
+            String safe = reason == null ? "" : reason;
+            return new SlotValidationResult(false, safe, Component.literal(safe));
         }
     }
 
@@ -219,40 +233,49 @@ public final class CombatSupportService {
                 if (eq != null && eq.getEquipmentSlot() == want) {
                     yield SlotValidationResult.OK;
                 }
-                yield SlotValidationResult.fail("「" + slotDisplayName(slotIdx) + "」槽仅可放置对应部位的防具/穿戴物");
+                yield SlotValidationResult.fail(Component.translatable(
+                    "message.biocomputer_maid_bridge.armory.reject.armor_slot_mismatch",
+                    slotDisplayComponent(slotIdx)
+                ));
             }
             case SLOT_MAINHAND -> validateMainHandForMode(mode, stack);
             case SLOT_OFFHAND -> {
                 if (isArmorPiece(stack)) {
-                    yield SlotValidationResult.fail("「副手」槽不能放置穿戴型护甲");
+                    yield SlotValidationResult.fail(Component.translatable(
+                        "message.biocomputer_maid_bridge.armory.reject.offhand_no_armor"
+                    ));
                 }
                 yield SlotValidationResult.OK;
             }
             case SLOT_AMMO -> validateAmmoForMode(mode, stack);
-            default -> SlotValidationResult.fail("无效的配装槽位");
+            default -> SlotValidationResult.fail(Component.translatable(
+                "message.biocomputer_maid_bridge.armory.reject.invalid_slot"
+            ));
         };
     }
 
     private static SlotValidationResult validateMainHandForMode(String mode, ItemStack st) {
         if (isArmorPiece(st)) {
-            return SlotValidationResult.fail("「主手」槽不能放置穿戴型护甲");
+            return SlotValidationResult.fail(Component.translatable(
+                "message.biocomputer_maid_bridge.armory.reject.mainhand_no_armor"
+            ));
         }
         return switch (mode) {
             case "ranged_attack" -> isBowWeapon(st)
                 ? SlotValidationResult.OK
-                : SlotValidationResult.fail("弓箭模式主手槽仅可放置弓类武器");
+                : SlotValidationResult.fail(Component.translatable("message.biocomputer_maid_bridge.armory.reject.mainhand_bow"));
             case "crossbow_attack" -> isCrossbowWeapon(st)
                 ? SlotValidationResult.OK
-                : SlotValidationResult.fail("弩箭模式主手槽仅可放置弩类武器");
+                : SlotValidationResult.fail(Component.translatable("message.biocomputer_maid_bridge.armory.reject.mainhand_crossbow"));
             case "gun_attack" -> isGunItem(st)
                 ? SlotValidationResult.OK
-                : SlotValidationResult.fail("枪械模式主手槽仅可放置兼容枪械");
+                : SlotValidationResult.fail(Component.translatable("message.biocomputer_maid_bridge.armory.reject.mainhand_gun"));
             case "danmaku_attack" -> isDanmakuWeapon(st)
                 ? SlotValidationResult.OK
-                : SlotValidationResult.fail("弹幕模式主手槽仅可放置御币或弹幕法器");
+                : SlotValidationResult.fail(Component.translatable("message.biocomputer_maid_bridge.armory.reject.mainhand_danmaku"));
             default -> isMeleeWeapon(st)
                 ? SlotValidationResult.OK
-                : SlotValidationResult.fail("近战模式主手槽仅可放置近战武器（剑/斧/矛等）");
+                : SlotValidationResult.fail(Component.translatable("message.biocomputer_maid_bridge.armory.reject.mainhand_melee"));
         };
     }
 
@@ -260,14 +283,14 @@ public final class CombatSupportService {
         return switch (mode) {
             case "ranged_attack" -> isArrowAmmo(st)
                 ? SlotValidationResult.OK
-                : SlotValidationResult.fail("弓箭模式弹药槽仅可放置箭矢");
+                : SlotValidationResult.fail(Component.translatable("message.biocomputer_maid_bridge.armory.reject.ammo_bow"));
             case "crossbow_attack" -> (isArrowAmmo(st) || st.is(Items.FIREWORK_ROCKET))
                 ? SlotValidationResult.OK
-                : SlotValidationResult.fail("弩箭模式弹药槽仅可放置箭矢或烟花火箭");
+                : SlotValidationResult.fail(Component.translatable("message.biocomputer_maid_bridge.armory.reject.ammo_crossbow"));
             case "gun_attack" -> isGenericGunAmmo(st)
                 ? SlotValidationResult.OK
-                : SlotValidationResult.fail("枪械模式弹药槽仅可放置枪械弹药");
-            default -> SlotValidationResult.fail("当前攻击模式无需配置弹药");
+                : SlotValidationResult.fail(Component.translatable("message.biocomputer_maid_bridge.armory.reject.ammo_gun"));
+            default -> SlotValidationResult.fail(Component.translatable("message.biocomputer_maid_bridge.armory.reject.ammo_unused"));
         };
     }
 
@@ -351,54 +374,78 @@ public final class CombatSupportService {
             || path.contains("shell") || path.contains("cartridge") || path.contains("rocket");
     }
 
-    public static String slotDisplayName(int idx) {
+    public static Component slotDisplayComponent(int idx) {
         return switch (idx) {
-            case SLOT_HEAD -> "头盔";
-            case SLOT_CHEST -> "胸甲";
-            case SLOT_LEGS -> "护腿";
-            case SLOT_FEET -> "靴子";
-            case SLOT_MAINHAND -> "主手";
-            case SLOT_OFFHAND -> "副手";
-            case SLOT_AMMO -> "弹药";
-            default -> "装备";
+            case SLOT_HEAD -> Component.translatable("gui.biocomputer_maid_bridge.armory_slot.head");
+            case SLOT_CHEST -> Component.translatable("gui.biocomputer_maid_bridge.armory_slot.chest");
+            case SLOT_LEGS -> Component.translatable("gui.biocomputer_maid_bridge.armory_slot.legs");
+            case SLOT_FEET -> Component.translatable("gui.biocomputer_maid_bridge.armory_slot.feet");
+            case SLOT_MAINHAND -> Component.translatable("message.biocomputer_maid_bridge.armory.slot.mainhand");
+            case SLOT_OFFHAND -> Component.translatable("message.biocomputer_maid_bridge.armory.slot.offhand");
+            case SLOT_AMMO -> Component.translatable("gui.biocomputer_maid_bridge.armory_slot.ammo");
+            default -> Component.translatable("gui.biocomputer_maid_bridge.armory_slot.fallback");
         };
+    }
+
+    public static Component slotKeyDisplayComponent(@Nullable String slotKey) {
+        if (slotKey == null || slotKey.isBlank()) {
+            return Component.translatable("gui.biocomputer_maid_bridge.armory_slot.fallback");
+        }
+        return switch (slotKey) {
+            case "head" -> Component.translatable("gui.biocomputer_maid_bridge.armory_slot.head");
+            case "chest" -> Component.translatable("gui.biocomputer_maid_bridge.armory_slot.chest");
+            case "legs" -> Component.translatable("gui.biocomputer_maid_bridge.armory_slot.legs");
+            case "feet" -> Component.translatable("gui.biocomputer_maid_bridge.armory_slot.feet");
+            case "mainhand" -> Component.translatable("message.biocomputer_maid_bridge.armory.slot.mainhand");
+            case "offhand" -> Component.translatable("message.biocomputer_maid_bridge.armory.slot.offhand");
+            case "ammo" -> Component.translatable("gui.biocomputer_maid_bridge.armory_slot.ammo");
+            default -> Component.literal(slotKey);
+        };
+    }
+
+    public static Component combatModeDisplayComponent(@Nullable String combatMode) {
+        if (combatMode == null || combatMode.isBlank()) {
+            return Component.translatable("message.biocomputer_maid_bridge.support.mode_name.attack");
+        }
+        return switch (combatMode) {
+            case "ranged_attack" -> Component.translatable("message.biocomputer_maid_bridge.support.mode_name.ranged_attack");
+            case "crossbow_attack" -> Component.translatable("message.biocomputer_maid_bridge.support.mode_name.crossbow_attack");
+            case "danmaku_attack" -> Component.translatable("message.biocomputer_maid_bridge.support.mode_name.danmaku_attack");
+            case "gun_attack" -> Component.translatable("message.biocomputer_maid_bridge.support.mode_name.gun_attack");
+            default -> Component.translatable("message.biocomputer_maid_bridge.support.mode_name.attack");
+        };
+    }
+
+    public static Component describeLedgerEntryComponent(HolderLookup.Provider reg, CompoundTag entry) {
+        if (entry == null || entry.isEmpty()) {
+            return Component.translatable("message.biocomputer_maid_bridge.armory.ledger_unknown_gear");
+        }
+        Component slotDisplay = slotKeyDisplayComponent(entry.getString("Slot"));
+        ItemStack refItem = ItemStack.parseOptional(reg, entry.getCompound("Item"));
+        if (refItem.isEmpty()) {
+            return Component.translatable("message.biocomputer_maid_bridge.armory.ledger_entry_unknown", slotDisplay);
+        }
+        Component name = refItem.getHoverName();
+        int count = entry.contains("Count") ? entry.getInt("Count") : refItem.getCount();
+        return count > 1
+            ? Component.translatable("message.biocomputer_maid_bridge.armory.ledger_entry_count", slotDisplay, name, count)
+            : Component.translatable("message.biocomputer_maid_bridge.armory.ledger_entry", slotDisplay, name);
+    }
+
+    public static String slotDisplayName(int idx) {
+        return slotDisplayComponent(idx).getString();
     }
 
     public static String slotKeyDisplayName(@Nullable String slotKey) {
-        if (slotKey == null || slotKey.isBlank()) return "装备";
-        return switch (slotKey) {
-            case "head" -> "头盔";
-            case "chest" -> "胸甲";
-            case "legs" -> "护腿";
-            case "feet" -> "靴子";
-            case "mainhand" -> "主手";
-            case "offhand" -> "副手";
-            case "ammo" -> "弹药";
-            default -> slotKey;
-        };
+        return slotKeyDisplayComponent(slotKey).getString();
     }
 
     public static String combatModeDisplayName(@Nullable String combatMode) {
-        if (combatMode == null || combatMode.isBlank()) return "近战";
-        return switch (combatMode) {
-            case "ranged_attack" -> "弓箭";
-            case "crossbow_attack" -> "弩箭";
-            case "danmaku_attack" -> "弹幕";
-            case "gun_attack" -> "枪械";
-            default -> "近战";
-        };
+        return combatModeDisplayComponent(combatMode).getString();
     }
 
     public static String describeLedgerEntry(HolderLookup.Provider reg, CompoundTag entry) {
-        if (entry == null || entry.isEmpty()) return "未知装备";
-        String slotDisplay = slotKeyDisplayName(entry.getString("Slot"));
-        ItemStack refItem = ItemStack.parseOptional(reg, entry.getCompound("Item"));
-        if (refItem.isEmpty()) {
-            return slotDisplay + "·未知物品";
-        }
-        String name = refItem.getHoverName().getString();
-        int count = entry.contains("Count") ? entry.getInt("Count") : refItem.getCount();
-        return count > 1 ? (slotDisplay + "·" + name + "×" + count) : (slotDisplay + "·" + name);
+        return describeLedgerEntryComponent(reg, entry).getString();
     }
 
     private static boolean hasCreativeWorkbox(List<IItemHandler> handlers) {
@@ -571,6 +618,8 @@ public final class CombatSupportService {
         int lostReleasedCount = 0;
         List<String> lostDetails = new ArrayList<>();
         List<String> unreturnedDetails = new ArrayList<>();
+        List<Component> lostDetailComponents = new ArrayList<>();
+        List<Component> unreturnedDetailComponents = new ArrayList<>();
 
         if (data.hasLoanedArmoryGear() || data.hasStashedOriginalGear()) {
             SelfHealResult heal = selfHealResidualArmoryLedger(
@@ -580,6 +629,8 @@ public final class CombatSupportService {
             lostReleasedCount += heal.lostReleasedCount();
             lostDetails.addAll(heal.lostDetails());
             unreturnedDetails.addAll(heal.remainingOnMaidDetails());
+            lostDetailComponents.addAll(heal.lostDetailComponents());
+            unreturnedDetailComponents.addAll(heal.remainingOnMaidDetailComponents());
         }
 
         List<IItemHandler> armoryHandlers = WirelessIORouter.resolveArmoryHandlers(stationLevel, station, station.getArmoryIoTag());
@@ -591,7 +642,9 @@ public final class CombatSupportService {
                 unreturnedDetails.size(),
                 "armory_unavailable",
                 List.copyOf(lostDetails),
-                List.copyOf(unreturnedDetails)
+                List.copyOf(unreturnedDetails),
+                List.copyOf(lostDetailComponents),
+                List.copyOf(unreturnedDetailComponents)
             );
         }
         boolean creativeAvailable = hasCreativeWorkbox(armoryHandlers);
@@ -741,7 +794,9 @@ public final class CombatSupportService {
             unreturnedDetails.size(),
             blockReason,
             List.copyOf(lostDetails),
-            List.copyOf(unreturnedDetails)
+            List.copyOf(unreturnedDetails),
+            List.copyOf(lostDetailComponents),
+            List.copyOf(unreturnedDetailComponents)
         );
     }
 
@@ -949,6 +1004,7 @@ public final class CombatSupportService {
         ListTag remainingLoans = new ListTag();
         List<String> logDetails = new ArrayList<>();
         List<String> displayDetails = new ArrayList<>();
+        List<Component> displayDetailComponents = new ArrayList<>();
         int releasedCount = 0;
 
         for (int i = 0; i < loaned.size(); i++) {
@@ -958,7 +1014,12 @@ public final class CombatSupportService {
             if (refItem.isEmpty()) {
                 releasedCount++;
                 logDetails.add(slotKey + "=<empty>");
-                displayDetails.add(slotKeyDisplayName(slotKey) + "·未知物品");
+                Component emptyComp = Component.translatable(
+                    "message.biocomputer_maid_bridge.armory.ledger_entry_unknown",
+                    slotKeyDisplayComponent(slotKey)
+                );
+                displayDetails.add(emptyComp.getString());
+                displayDetailComponents.add(emptyComp);
                 continue;
             }
 
@@ -979,7 +1040,9 @@ public final class CombatSupportService {
 
             releasedCount++;
             logDetails.add(slotKey + "=" + refItem.getHoverName().getString());
-            displayDetails.add(describeLedgerEntry(reg, entry));
+            Component entryComp = describeLedgerEntryComponent(reg, entry);
+            displayDetails.add(entryComp.getString());
+            displayDetailComponents.add(entryComp);
         }
 
         if (releasedCount > 0) {
@@ -993,7 +1056,7 @@ public final class CombatSupportService {
                 releasedCount, maid.getDisplayName().getString(), String.join(", ", logDetails), effectiveReason
             );
         }
-        return new LostGearReleaseResult(releasedCount, List.copyOf(displayDetails));
+        return new LostGearReleaseResult(releasedCount, List.copyOf(displayDetails), List.copyOf(displayDetailComponents));
     }
 
     /**
@@ -1043,10 +1106,13 @@ public final class CombatSupportService {
 
         HolderLookup.Provider reg = stationLevel != null ? stationLevel.registryAccess() : maid.level().registryAccess();
         List<String> remainingOnMaidDetails = new ArrayList<>();
+        List<Component> remainingOnMaidDetailComponents = new ArrayList<>();
         if (data.hasLoanedArmoryGear()) {
             ListTag remLoans = data.getLoanedArmoryGear();
             for (int i = 0; i < remLoans.size(); i++) {
-                remainingOnMaidDetails.add(describeLedgerEntry(reg, remLoans.getCompound(i)));
+                Component entryComp = describeLedgerEntryComponent(reg, remLoans.getCompound(i));
+                remainingOnMaidDetails.add(entryComp.getString());
+                remainingOnMaidDetailComponents.add(entryComp);
             }
         }
 
@@ -1064,7 +1130,9 @@ public final class CombatSupportService {
             remainingOnMaidDetails.size(),
             ret.armoryUnavailable(),
             lost.lostDetails(),
-            List.copyOf(remainingOnMaidDetails)
+            List.copyOf(remainingOnMaidDetails),
+            lost.lostDetailComponents(),
+            List.copyOf(remainingOnMaidDetailComponents)
         );
     }
 

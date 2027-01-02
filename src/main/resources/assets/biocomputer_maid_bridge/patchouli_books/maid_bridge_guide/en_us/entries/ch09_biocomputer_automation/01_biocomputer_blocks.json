@@ -7,7 +7,7 @@
     {
       "type": "patchouli:text",
       "title": "Purpose & Blocks",
-      "text": "$(sec)Purpose:$() Connect Rest Stations to Biocomputers for 24/7 autonomous base control!$(br2)$(sec)Maid Dispatch Category:$()$(br)$(li)$(hl)Phone Events$(): On Phone Wish, Reply, Latest Wish Area/Pos/Schematic/Item/Count.$(br)$(li)$(hl)Dispatch Actions$(): Task, Hidden Job, Schematic, Dual-Track Craft, I/O, Move, Recall."
+      "text": "$(sec)Purpose:$() Connect Rest Stations to Biocomputers for 24/7 autonomous base control!$(br2)$(sec)Maid Dispatch Category:$()$(br)$(li)$(hl)Phone Events$(): Received Phone Wish, Reply to Phone, Latest Wish Area/Pos/Schematic/Item/Count.$(br)$(li)$(hl)Dispatch Actions$(): Task, Hidden Job, Schematic, Dual-Track Craft, Wireless IO, Move, Recall."
     },
     {
       "type": "patchouli:text",
@@ -17,7 +17,7 @@
     {
       "type": "patchouli:text",
       "title": "How to Use",
-      "text": "$(sec)Quick Wish Buttons:$()$(br)1. $(hl)Sneak+Right-Click$() a Biocomputer with your phone.$(br)2. Drop $(hl)On Phone Wish$() with a keyword (e.g. 'harvest'), wire actions, and run!$(br)3. Open your phone—a clickable $(hl)'harvest'$() quick button appears automatically above chat!"
+      "text": "$(sec)Quick Wish Buttons:$()$(br)1. $(hl)Sneak+Right-Click$() a Biocomputer with your phone.$(br)2. Drop $(hl)Received Phone Wish$() with a keyword (e.g. 'harvest'), wire actions, and run!$(br)3. Open your phone—a clickable $(hl)'harvest'$() quick button appears automatically above chat!"
     },
     {
       "type": "patchouli:text",

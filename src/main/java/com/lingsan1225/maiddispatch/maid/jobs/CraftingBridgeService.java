@@ -13,6 +13,7 @@ import net.minecraft.core.NonNullList;
 import net.minecraft.core.component.DataComponents;
 import net.minecraft.core.particles.ParticleTypes;
 import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.network.chat.Component;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.sounds.SoundEvents;
@@ -119,7 +120,7 @@ public final class CraftingBridgeService {
         COOLDOWN              // 刚下单仍在等待产线产出
     }
 
-    public record CraftResult(CraftOutcome outcome, int producedCount, String detail, @Nullable BlockPos usedTablePos) {
+    public record CraftResult(CraftOutcome outcome, int producedCount, Component detail, @Nullable BlockPos usedTablePos) {
         public boolean producedNow() {
             return outcome == CraftOutcome.CRAFTED_HAND || outcome == CraftOutcome.COLLECTED_FACTORY;
         }
@@ -186,7 +187,8 @@ public final class CraftingBridgeService {
         @Nullable UUID operatorId
     ) {
         if (wanted.isEmpty() || neededCount <= 0) {
-            return new CraftResult(CraftOutcome.MISSING_INGREDIENTS, 0, "无效目标物品", null);
+            return new CraftResult(CraftOutcome.MISSING_INGREDIENTS, 0,
+                Component.translatable("message.biocomputer_maid_bridge.job.craft.invalid_target"), null);
         }
         UUID effOp = resolveEffectiveOperator(maid, operatorId);
         ServerLevel stationLevel = WirelessIORouter.resolveStationLevel(maidLevel, station);
@@ -194,7 +196,8 @@ public final class CraftingBridgeService {
 
         CraftingPolicy policy = station.getCraftingPolicy();
         if (policy == CraftingPolicy.OFF) {
-            return new CraftResult(CraftOutcome.POLICY_OFF, 0, "自动合成已关闭", null);
+            return new CraftResult(CraftOutcome.POLICY_OFF, 0,
+                Component.translatable("message.biocomputer_maid_bridge.job.craft.policy_off"), null);
         }
 
         if (policy == CraftingPolicy.FACTORY_FIRST) {
@@ -319,13 +322,15 @@ public final class CraftingBridgeService {
 
         // 2) A1 Create 6.0 库存网 & 工厂仪表直连（带 5 秒冷却防抖；未安装机械动力时自动跳过）
         if (!ModCompat.isCreateLoaded()) {
-            return new CraftResult(CraftOutcome.MISSING_INGREDIENTS, 0, "未找到匹配产线卡且未安装机械动力物流网", null);
+            return new CraftResult(CraftOutcome.MISSING_INGREDIENTS, 0,
+                Component.translatable("message.biocomputer_maid_bridge.job.craft.no_card_and_no_create"), null);
         }
         String cdKey = cooldownKey(stationLevel, station.getBlockPos(), wanted.getItem());
         long now = stationLevel.getGameTime();
         Long last = RECENT_FACTORY_ORDERS.get(cdKey);
         if (last != null && now >= last && (now - last) < FACTORY_ORDER_COOLDOWN_TICKS) {
-            return new CraftResult(CraftOutcome.COOLDOWN, 0, "已向机械动力工厂下单，等待到货中", null);
+            return new CraftResult(CraftOutcome.COOLDOWN, 0,
+                Component.translatable("message.biocomputer_maid_bridge.job.craft.create_order_cooldown"), null);
         }
 
         CreateCompat.FactoryOrderOutcome a1 = CreateCompat.tryOrderFromCreateNetwork(stationLevel, station, wanted, neededCount);
@@ -381,7 +386,8 @@ public final class CraftingBridgeService {
                 int pulled = pullMatchingFromHandler(outHandler, wanted, neededCount, stationLevel, station, maid);
                 if (pulled > 0) {
                     return new CraftResult(CraftOutcome.COLLECTED_FACTORY, pulled,
-                        "已从多方块工厂输出口收取 " + wanted.getHoverName().getString() + " ×" + pulled, spec.outputPos());
+                        Component.translatable("message.biocomputer_maid_bridge.job.craft.card_collected", wanted.getHoverName(), pulled),
+                        spec.outputPos());
                 }
             }
 
@@ -390,7 +396,9 @@ public final class CraftingBridgeService {
             long now = stationLevel.getGameTime();
             Long last = RECENT_FACTORY_ORDERS.get(cdKey);
             if (last != null && now >= last && (now - last) < FACTORY_ORDER_COOLDOWN_TICKS) {
-                return new CraftResult(CraftOutcome.COOLDOWN, 0, "多方块工厂正在加工 " + wanted.getHoverName().getString(), spec.inputPos());
+                return new CraftResult(CraftOutcome.COOLDOWN, 0,
+                    Component.translatable("message.biocomputer_maid_bridge.job.craft.card_processing", wanted.getHoverName()),
+                    spec.inputPos());
             }
 
             // 3) 确定单批原料清单（优先卡片快照，空快照则尝试自动匹配原版合成/烧炼配方）
@@ -460,10 +468,11 @@ public final class CraftingBridgeService {
             }
             recordFactoryOrder(cdKey, now);
             return new CraftResult(CraftOutcome.DISPATCHED_FACTORY, 0,
-                "已向多方块工厂输入口投料 " + affordableBatches + " 批（目标：" + wanted.getHoverName().getString() + "）",
+                Component.translatable("message.biocomputer_maid_bridge.job.craft.card_fed", affordableBatches, wanted.getHoverName()),
                 spec.inputPos());
         }
-        return new CraftResult(CraftOutcome.MISSING_INGREDIENTS, 0, "未匹配到可用的工厂标记卡", null);
+        return new CraftResult(CraftOutcome.MISSING_INGREDIENTS, 0,
+            Component.translatable("message.biocomputer_maid_bridge.job.craft.no_matching_card"), null);
     }
 
     /**
@@ -516,7 +525,8 @@ public final class CraftingBridgeService {
         @Nullable UUID operatorId
     ) {
         if (wanted.isEmpty() || neededCount <= 0) {
-            return new CraftResult(CraftOutcome.MISSING_INGREDIENTS, 0, "无效目标物品", null);
+            return new CraftResult(CraftOutcome.MISSING_INGREDIENTS, 0,
+                Component.translatable("message.biocomputer_maid_bridge.job.craft.invalid_target"), null);
         }
         UUID effOp = resolveEffectiveOperator(maid, operatorId);
         stationLevel = WirelessIORouter.resolveStationLevel(stationLevel, station);
@@ -575,10 +585,12 @@ public final class CraftingBridgeService {
 
         if (produced <= 0) {
             if (!hasTableAccess && requiresCraftingTableFor(stationLevel, allRecipes, wanted.getItem())) {
-                return new CraftResult(CraftOutcome.NO_CRAFTING_TABLE, 0, "工作区及休息站周边 8 格内未找到工作台", null);
+                return new CraftResult(CraftOutcome.NO_CRAFTING_TABLE, 0,
+                    Component.translatable("message.biocomputer_maid_bridge.job.craft.no_crafting_table"), null);
             }
             return new CraftResult(CraftOutcome.MISSING_INGREDIENTS, 0,
-                "原料不足或无合法配方：" + wanted.getHoverName().getString(), tablePos);
+                Component.translatable("message.biocomputer_maid_bridge.job.craft.missing_ingredients_or_recipe", wanted.getHoverName()),
+                tablePos);
         }
 
         // 事务性校验并真实扣减全部底座原料
@@ -593,7 +605,8 @@ public final class CraftingBridgeService {
                 for (ItemStack prev : actuallyExtracted.values()) {
                     deliverWorkshopProduct(stationLevel, station, maid, prev);
                 }
-                return new CraftResult(CraftOutcome.MISSING_INGREDIENTS, 0, "扣料冲突，已自动回滚", tablePos);
+                return new CraftResult(CraftOutcome.MISSING_INGREDIENTS, 0,
+                    Component.translatable("message.biocomputer_maid_bridge.job.craft.extract_conflict_rollback"), tablePos);
             }
             actuallyExtracted.put(e.getKey(), pulled);
         }
@@ -621,7 +634,13 @@ public final class CraftingBridgeService {
         return new CraftResult(
             CraftOutcome.CRAFTED_HAND,
             produced,
-            (tablePos != null ? "已在工作台手搓 " : "已手搓 ") + wanted.getHoverName().getString() + " ×" + produced,
+            Component.translatable(
+                tablePos != null
+                    ? "message.biocomputer_maid_bridge.job.craft.handcrafted_table"
+                    : "message.biocomputer_maid_bridge.job.craft.handcrafted",
+                wanted.getHoverName(),
+                produced
+            ),
             tablePos
         );
     }

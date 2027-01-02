@@ -17,7 +17,7 @@
     {
       "type": "patchouli:text",
       "title": "Example & Tips",
-      "text": "$(sec)Example:$() Flatten a hillside with Clear—maids warp straight home when done, leaving clean pits! Then select a floor with Stone Bricks and hit Fill.$(br2)$(tip)Tips:$() Keep tools in your Workspace and mark tool slots with Red X in Anti-Dump."
+      "text": "$(sec)Example:$() Flatten a hillside with Clear—maids warp straight home when done, leaving clean pits! Then select a floor with Stone Bricks and hit Fill.$(br2)$(tip)Tips:$() Keep tools in your Workspace and mark tool slots with Red X in the Protect tab."
     }
   ]
 }

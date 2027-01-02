@@ -6,6 +6,7 @@ import com.github.tartaricacid.touhoulittlemaid.entity.passive.EntityMaid;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.network.chat.Component;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.InteractionHand;
@@ -75,10 +76,10 @@ public final class BlockInteractJob {
                 if (!HiddenJobSupport.ensureItemInMainHand(
                     level, station, maid, order.ioTag(), s -> s.is(targetItem), new ItemStack(targetItem, 1), opId
                 )) {
-                    String itemName = targetItem.getDescription().getString();
+                    Component itemComp = targetItem.getDescription();
                     HiddenJobSupport.triggerShortageAbort(
-                        level, station, maid, order, itemName,
-                        "方块交互女仆缺少物品「" + itemName + "」且工作区无法自动合成，已停工回座！"
+                        level, station, maid, order, itemComp,
+                        Component.translatable("message.biocomputer_maid_bridge.job.block_interact.missing_item", itemComp)
                     );
                     return StepResult.FAILED;
                 }

@@ -4,12 +4,15 @@ import com.lingsan1225.maiddispatch.block.MaidRestStationBlockEntity;
 import com.lingsan1225.maiddispatch.compat.sophisticated.SophisticatedCompat;
 import com.lingsan1225.maiddispatch.data.StationTaskOrder;
 import com.lingsan1225.maiddispatch.maid.WirelessIORouter;
+import com.lingsan1225.maiddispatch.phone.StationMessages;
 import com.github.tartaricacid.touhoulittlemaid.entity.passive.EntityMaid;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.ListTag;
 import net.minecraft.nbt.Tag;
+import net.minecraft.network.chat.Component;
+import net.minecraft.network.chat.MutableComponent;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.item.Item;
@@ -59,17 +62,29 @@ public final class CourierSortJob {
 
     private static final class ItemRequest {
         final Predicate<ItemStack> matcher;
-        final String displayName;
+        final String mergeKey;
+        final Component displayName;
         int remaining;
         int carriedThisTrip = 0;
         int deliveredTotal = 0;
         boolean sourceExhausted = false;
         boolean pendingDirectTransfer = false;
 
-        ItemRequest(Predicate<ItemStack> matcher, String displayName, int count) {
+        ItemRequest(Predicate<ItemStack> matcher, String mergeKey, Component displayName, int count) {
             this.matcher = matcher;
+            this.mergeKey = mergeKey;
             this.displayName = displayName;
             this.remaining = Math.max(1, count);
+        }
+    }
+
+    private static final class CountedComponent {
+        final Component label;
+        int count;
+
+        CountedComponent(Component label, int count) {
+            this.label = label;
+            this.count = count;
         }
     }
 
@@ -118,7 +133,11 @@ public final class CourierSortJob {
             this.grandTotalDelivered = 0;
 
             if (this.sortMode == SortMode.BACKPACK_RESTOCK && this.bulkMode) {
-                HiddenJobSupport.notifyPhone(level, station, order, "背包补货失败：请先在左下角物品槽或「补给单/套组」指定要补货的物资！", true);
+                HiddenJobSupport.notifyPhone(
+                    level, station, order,
+                    Component.translatable("message.biocomputer_maid_bridge.job.courier.restock_need_items"),
+                    true
+                );
                 return StepResult.FAILED;
             }
         }
@@ -144,7 +163,10 @@ public final class CourierSortJob {
         LumberjackJob.Navigator nav
     ) {
         if (tripsCompleted >= MAX_TRIPS) {
-            return finishWithSummary(level, station, order, true, "已达单次任务最大往返上限（" + MAX_TRIPS + " 趟），请再次发起继续搬运");
+            return finishWithSummary(
+                level, station, order, true,
+                Component.translatable("message.biocomputer_maid_bridge.job.courier.max_trips", MAX_TRIPS)
+            );
         }
 
         List<WirelessIORouter.MatchedIO> withdrawIos;
@@ -154,8 +176,14 @@ public final class CourierSortJob {
             withdrawIos = WirelessIORouter.findPlayerBackpackIOs(station, order.operatorId(), order.ioTag());
             allowWorkspacePull = false;
             if (withdrawIos.isEmpty()) {
-                String tagNote = (order.ioTag() != null && !order.ioTag().isBlank()) ? "标签「" + order.ioTag() + "」对应的" : "";
-                HiddenJobSupport.notifyPhone(level, station, order, "从背包卸货失败：休息站未找到" + tagNote + "绑定精妙背包的快递隙间！", true);
+                boolean hasTag = order.ioTag() != null && !order.ioTag().isBlank();
+                HiddenJobSupport.notifyPhone(
+                    level, station, order,
+                    hasTag
+                        ? Component.translatable("message.biocomputer_maid_bridge.job.courier.collect_missing_io_tag", order.ioTag())
+                        : Component.translatable("message.biocomputer_maid_bridge.job.courier.collect_missing_io"),
+                    true
+                );
                 return StepResult.FAILED;
             }
         } else if (sortMode == SortMode.BACKPACK_RESTOCK) {
@@ -163,7 +191,11 @@ public final class CourierSortJob {
             withdrawIos = WirelessIORouter.resolveNonBackpackStorageIOs(station, false, "", order.operatorId());
             allowWorkspacePull = !WirelessIORouter.resolveFreeWorkspaceStorageContainers(level, station, order.operatorId()).isEmpty();
             if (withdrawIos.isEmpty() && !allowWorkspacePull) {
-                HiddenJobSupport.notifyPhone(level, station, order, "向背包补货失败：休息站既未配置仓库取货隙间，也未划定含公用存储箱的女仆工作区！", true);
+                HiddenJobSupport.notifyPhone(
+                    level, station, order,
+                    Component.translatable("message.biocomputer_maid_bridge.job.courier.restock_no_source"),
+                    true
+                );
                 return StepResult.FAILED;
             }
         } else {
@@ -171,7 +203,11 @@ public final class CourierSortJob {
             allowWorkspacePull = (order.ioTag() == null || order.ioTag().isBlank())
                 && !WirelessIORouter.resolveFreeWorkspaceStorageContainers(level, station, order.operatorId()).isEmpty();
             if (withdrawIos.isEmpty() && !allowWorkspacePull) {
-                HiddenJobSupport.notifyPhone(level, station, order, "配货失败：休息站未配置任何取货隙间或工作区公用存储箱！", true);
+                HiddenJobSupport.notifyPhone(
+                    level, station, order,
+                    Component.translatable("message.biocomputer_maid_bridge.job.courier.general_no_source"),
+                    true
+                );
                 return StepResult.FAILED;
             }
         }
@@ -271,17 +307,25 @@ public final class CourierSortJob {
                 return finishWithSummary(level, station, order, true, null);
             }
             if (!bulkMode && requests != null) {
-                String missing = formatMissingItems(requests);
-                if (!missing.isBlank()) {
-                    String prefix = sortMode == SortMode.BACKPACK_COLLECT ? "精妙背包中未找到以下可回收物品：" : "仓库与工作区公用箱缺货，以下物资未找到：";
-                    HiddenJobSupport.notifyPhone(level, station, order, prefix + missing, true);
+                Component missing = formatMissingItems(requests);
+                if (missing != null) {
+                    HiddenJobSupport.notifyPhone(
+                        level, station, order,
+                        sortMode == SortMode.BACKPACK_COLLECT
+                            ? Component.translatable("message.biocomputer_maid_bridge.job.courier.collect_missing_items", missing)
+                            : Component.translatable("message.biocomputer_maid_bridge.job.courier.general_missing_items", missing),
+                        true
+                    );
                     return StepResult.FAILED;
                 }
             }
-            String emptyMsg = sortMode == SortMode.BACKPACK_COLLECT
-                ? "精妙背包中暂无可回收的非锁定物品！"
-                : "暂无可配货的匹配物品！";
-            HiddenJobSupport.notifyPhone(level, station, order, emptyMsg, false);
+            HiddenJobSupport.notifyPhone(
+                level, station, order,
+                sortMode == SortMode.BACKPACK_COLLECT
+                    ? Component.translatable("message.biocomputer_maid_bridge.job.courier.collect_empty")
+                    : Component.translatable("message.biocomputer_maid_bridge.job.courier.general_empty"),
+                false
+            );
             return StepResult.FAILED;
         }
 
@@ -304,8 +348,14 @@ public final class CourierSortJob {
             depositIos = WirelessIORouter.findPlayerBackpackIOs(station, order.operatorId(), order.ioTag());
             allowWorkspaceDeposit = false;
             if (depositIos.isEmpty()) {
-                String tagNote = (order.ioTag() != null && !order.ioTag().isBlank()) ? "标签「" + order.ioTag() + "」对应的" : "";
-                HiddenJobSupport.notifyPhone(level, station, order, "向背包补货失败：休息站未找到" + tagNote + "绑定精妙背包的快递隙间！", true);
+                boolean hasTag = order.ioTag() != null && !order.ioTag().isBlank();
+                HiddenJobSupport.notifyPhone(
+                    level, station, order,
+                    hasTag
+                        ? Component.translatable("message.biocomputer_maid_bridge.job.courier.restock_missing_io_tag", order.ioTag())
+                        : Component.translatable("message.biocomputer_maid_bridge.job.courier.restock_missing_io"),
+                    true
+                );
                 return StepResult.FAILED;
             }
         } else if (sortMode == SortMode.BACKPACK_COLLECT) {
@@ -313,7 +363,11 @@ public final class CourierSortJob {
             depositIos = WirelessIORouter.resolveNonBackpackStorageIOs(station, true, "", order.operatorId());
             allowWorkspaceDeposit = !WirelessIORouter.resolveFreeWorkspaceStorageContainers(level, station, order.operatorId()).isEmpty();
             if (depositIos.isEmpty() && !allowWorkspaceDeposit) {
-                HiddenJobSupport.notifyPhone(level, station, order, "从背包卸货失败：休息站未配置基地存货隙间，也未划定含公用存储箱的女仆工作区！", true);
+                HiddenJobSupport.notifyPhone(
+                    level, station, order,
+                    Component.translatable("message.biocomputer_maid_bridge.job.courier.collect_no_dest"),
+                    true
+                );
                 return StepResult.FAILED;
             }
         } else {
@@ -321,7 +375,11 @@ public final class CourierSortJob {
             allowWorkspaceDeposit = (order.ioTag() == null || order.ioTag().isBlank())
                 && !WirelessIORouter.resolveFreeWorkspaceStorageContainers(level, station, order.operatorId()).isEmpty();
             if (depositIos.isEmpty() && !allowWorkspaceDeposit) {
-                HiddenJobSupport.notifyPhone(level, station, order, "配货投递失败：未找到对应标签的卸货隙间或工作区公用存储箱！", true);
+                HiddenJobSupport.notifyPhone(
+                    level, station, order,
+                    Component.translatable("message.biocomputer_maid_bridge.job.courier.general_no_dest"),
+                    true
+                );
                 return StepResult.FAILED;
             }
         }
@@ -417,15 +475,15 @@ public final class CourierSortJob {
         }
 
         if (deliveredThisTrip <= 0) {
-            String note;
+            Component note;
             if (anyDirectBlockedByFullDest) {
                 note = grandTotalDelivered > 0
-                    ? "目标非潜影盒容器已满或被拦截！本次累计已搬运 " + grandTotalDelivered + " 件，部分不可嵌套物品保留在精妙背包中。"
-                    : "基地非潜影盒容器空间不足或被过滤拦截，无法放入精妙背包中的不可嵌套物品（如潜影盒）！";
+                    ? Component.translatable("message.biocomputer_maid_bridge.job.courier.dest_non_shulker_full_partial", grandTotalDelivered)
+                    : Component.translatable("message.biocomputer_maid_bridge.job.courier.dest_non_shulker_full");
             } else {
                 note = grandTotalDelivered > 0
-                    ? "目标容器已满或被拦截！本次累计已搬运 " + grandTotalDelivered + " 件，剩余暂留女仆背包。"
-                    : "配货卸货未能放入目标容器（可能容器已满、缺少快递升级或被过滤规则拦截）！";
+                    ? Component.translatable("message.biocomputer_maid_bridge.job.courier.dest_full_partial", grandTotalDelivered)
+                    : Component.translatable("message.biocomputer_maid_bridge.job.courier.dest_full");
             }
             HiddenJobSupport.notifyPhone(level, station, order, note, true);
             return StepResult.FAILED;
@@ -440,7 +498,8 @@ public final class CourierSortJob {
             if (!WirelessIORouter.hasFreeUsableMaidSlot(station, maid, null)) {
                 HiddenJobSupport.notifyPhone(
                     level, station, order,
-                    "目标容器空间不足！本次累计已搬运 " + grandTotalDelivered + " 件，剩余物品暂留女仆背包。", true
+                    Component.translatable("message.biocomputer_maid_bridge.job.courier.dest_full_bulk_partial", grandTotalDelivered),
+                    true
                 );
                 return StepResult.FAILED;
             }
@@ -458,9 +517,11 @@ public final class CourierSortJob {
             if (anyUndeliveredOnMaid || anyDirectBlockedByFullDest) {
                 return finishWithSummary(
                     level, station, order, true,
-                    anyDirectBlockedByFullDest
-                        ? "目标非潜影盒容器空间不足，部分不可嵌套物品保留在精妙背包中"
-                        : "目标容器空间不足，部分已取物资暂留女仆背包"
+                    Component.translatable(
+                        anyDirectBlockedByFullDest
+                            ? "message.biocomputer_maid_bridge.job.courier.note_non_shulker_full"
+                            : "message.biocomputer_maid_bridge.job.courier.note_dest_full"
+                    )
                 );
             }
         }
@@ -531,53 +592,74 @@ public final class CourierSortJob {
         MaidRestStationBlockEntity station,
         StationTaskOrder order,
         boolean success,
-        @Nullable String extraNote
+        @Nullable Component extraNote
     ) {
         if (lastBackpackIo != null && lastBackpackIo.isBackpackCourier() && lastBackpackIo.backpackBinding() != null) {
             SophisticatedCompat.playCourierChimeToOwner(level, lastBackpackIo.backpackBinding(), anyBackpackDest);
         }
 
-        StringBuilder msg = new StringBuilder();
-        String tripPrefix = tripsCompleted > 1 ? "（共往返 " + tripsCompleted + " 趟）" : "";
+        boolean multiTrip = tripsCompleted > 1;
+        MutableComponent msg = Component.empty();
+        boolean hasMissing = false;
 
         if (bulkMode) {
             if (anyBackpackSource && !anyBackpackDest) {
-                msg.append("跨维度背包回收完成").append(tripPrefix).append("，共入库 ").append(grandTotalDelivered).append(" 件战利品！");
+                msg = multiTrip
+                    ? Component.translatable("message.biocomputer_maid_bridge.job.courier.done_bulk_collect_trips", tripsCompleted, grandTotalDelivered)
+                    : Component.translatable("message.biocomputer_maid_bridge.job.courier.done_bulk_collect", grandTotalDelivered);
             } else if (anyBackpackDest) {
-                msg.append("跨维度快递已送达背包").append(tripPrefix).append("，共 ").append(grandTotalDelivered).append(" 件！");
+                msg = multiTrip
+                    ? Component.translatable("message.biocomputer_maid_bridge.job.courier.done_bulk_restock_trips", tripsCompleted, grandTotalDelivered)
+                    : Component.translatable("message.biocomputer_maid_bridge.job.courier.done_bulk_restock", grandTotalDelivered);
             } else {
-                msg.append("配货分拣完成").append(tripPrefix).append("，共搬运 ").append(grandTotalDelivered).append(" 件物品！");
+                msg = multiTrip
+                    ? Component.translatable("message.biocomputer_maid_bridge.job.courier.done_bulk_general_trips", tripsCompleted, grandTotalDelivered)
+                    : Component.translatable("message.biocomputer_maid_bridge.job.courier.done_bulk_general", grandTotalDelivered);
             }
         } else if (requests != null) {
-            Map<String, Integer> deliveredMap = new LinkedHashMap<>();
+            Map<String, CountedComponent> deliveredMap = new LinkedHashMap<>();
             for (ItemRequest req : requests) {
                 if (req.deliveredTotal > 0) {
-                    deliveredMap.merge(req.displayName, req.deliveredTotal, Integer::sum);
+                    deliveredMap.compute(req.mergeKey, (k, existing) -> {
+                        if (existing == null) return new CountedComponent(req.displayName, req.deliveredTotal);
+                        existing.count += req.deliveredTotal;
+                        return existing;
+                    });
                 }
             }
-            String deliveredText = formatItemMap(deliveredMap);
+            Component deliveredText = formatItemMap(deliveredMap);
             if (anyBackpackDest) {
-                msg.append("跨维度背包补货已送达").append(tripPrefix).append("：").append(deliveredText)
-                    .append("（共 ").append(grandTotalDelivered).append(" 件）");
+                msg = multiTrip
+                    ? Component.translatable("message.biocomputer_maid_bridge.job.courier.done_list_restock_trips", tripsCompleted, deliveredText, grandTotalDelivered)
+                    : Component.translatable("message.biocomputer_maid_bridge.job.courier.done_list_restock", deliveredText, grandTotalDelivered);
             } else if (anyBackpackSource) {
-                msg.append("跨维度背包指定回收完成").append(tripPrefix).append("：").append(deliveredText)
-                    .append("（共 ").append(grandTotalDelivered).append(" 件）");
+                msg = multiTrip
+                    ? Component.translatable("message.biocomputer_maid_bridge.job.courier.done_list_collect_trips", tripsCompleted, deliveredText, grandTotalDelivered)
+                    : Component.translatable("message.biocomputer_maid_bridge.job.courier.done_list_collect", deliveredText, grandTotalDelivered);
             } else {
-                msg.append("配货完成").append(tripPrefix).append("：").append(deliveredText)
-                    .append("（共 ").append(grandTotalDelivered).append(" 件）");
+                msg = multiTrip
+                    ? Component.translatable("message.biocomputer_maid_bridge.job.courier.done_list_general_trips", tripsCompleted, deliveredText, grandTotalDelivered)
+                    : Component.translatable("message.biocomputer_maid_bridge.job.courier.done_list_general", deliveredText, grandTotalDelivered);
             }
 
-            String missingText = formatMissingItems(requests);
-            if (!missingText.isBlank()) {
-                msg.append(sortMode == SortMode.BACKPACK_COLLECT ? "；背包未找到：" : "；仓库缺货未发：").append(missingText);
+            Component missingText = formatMissingItems(requests);
+            if (missingText != null) {
+                hasMissing = true;
+                msg.append(Component.translatable(
+                    sortMode == SortMode.BACKPACK_COLLECT
+                        ? "message.biocomputer_maid_bridge.job.courier.missing_collect_tail"
+                        : "message.biocomputer_maid_bridge.job.courier.missing_restock_tail",
+                    missingText
+                ));
             }
         }
 
-        if (extraNote != null && !extraNote.isBlank()) {
-            msg.append("。").append(extraNote);
+        if (extraNote != null) {
+            msg = Component.translatable("message.biocomputer_maid_bridge.job.courier.summary_with_note", msg, extraNote);
         }
 
-        HiddenJobSupport.notifyPhone(level, station, order, msg.toString());
+        boolean isError = !success || extraNote != null || hasMissing;
+        HiddenJobSupport.notifyPhone(level, station, order, msg, isError);
         return success ? StepResult.DONE : StepResult.FAILED;
     }
 
@@ -611,7 +693,7 @@ public final class CourierSortJob {
                 Predicate<ItemStack> matcher = !parsed.getComponentsPatch().isEmpty()
                     ? s -> !s.isEmpty() && ItemStack.isSameItemSameComponents(s, parsed)
                     : s -> !s.isEmpty() && ItemStack.isSameItem(s, parsed);
-                list.add(new ItemRequest(matcher, parsed.getHoverName().getString(), cnt));
+                list.add(new ItemRequest(matcher, stackMergeKey(parsed), parsed.getHoverName(), cnt));
             }
             if (!list.isEmpty()) return list;
         }
@@ -624,7 +706,7 @@ public final class CourierSortJob {
                 Predicate<ItemStack> matcher = !parsed.getComponentsPatch().isEmpty()
                     ? s -> !s.isEmpty() && ItemStack.isSameItemSameComponents(s, parsed)
                     : s -> !s.isEmpty() && ItemStack.isSameItem(s, parsed);
-                list.add(new ItemRequest(matcher, parsed.getHoverName().getString(), wantCount));
+                list.add(new ItemRequest(matcher, stackMergeKey(parsed), parsed.getHoverName(), wantCount));
                 return list;
             }
         }
@@ -632,9 +714,11 @@ public final class CourierSortJob {
         // 3. 兼容旧 ItemId 单件
         Item wanted = resolveItem(order.extraArg());
         if (wanted != null) {
+            ItemStack sample = new ItemStack(wanted);
             list.add(new ItemRequest(
                 s -> !s.isEmpty() && s.is(wanted),
-                new ItemStack(wanted).getHoverName().getString(),
+                stackMergeKey(sample),
+                sample.getHoverName(),
                 wantCount
             ));
             return list;
@@ -643,29 +727,39 @@ public final class CourierSortJob {
         return null; // 整包清空模式
     }
 
-    private static String formatItemMap(Map<String, Integer> map) {
-        StringBuilder sb = new StringBuilder();
-        int shown = 0;
-        for (Map.Entry<String, Integer> e : map.entrySet()) {
-            if (shown >= 5) {
-                sb.append(" 等");
-                break;
-            }
-            if (shown > 0) sb.append("、");
-            sb.append(e.getKey()).append("×").append(e.getValue());
-            shown++;
-        }
-        return sb.toString();
+    private static String stackMergeKey(ItemStack stack) {
+        return BuiltInRegistries.ITEM.getKey(stack.getItem()) + "|" + stack.getComponentsPatch();
     }
 
-    private static String formatMissingItems(List<ItemRequest> reqs) {
-        Map<String, Integer> miss = new LinkedHashMap<>();
+    private static Component formatItemMap(Map<String, CountedComponent> map) {
+        List<Component> shown = new ArrayList<>();
+        boolean truncated = false;
+        for (CountedComponent entry : map.values()) {
+            if (shown.size() >= 5) {
+                truncated = true;
+                break;
+            }
+            shown.add(Component.translatable("message.biocomputer_maid_bridge.job.item_count", entry.label, entry.count));
+        }
+        MutableComponent joined = StationMessages.joinList(shown);
+        return truncated
+            ? Component.translatable("message.biocomputer_maid_bridge.job.list_etc", joined)
+            : joined;
+    }
+
+    @Nullable
+    private static Component formatMissingItems(List<ItemRequest> reqs) {
+        Map<String, CountedComponent> miss = new LinkedHashMap<>();
         for (ItemRequest r : reqs) {
             if (r.remaining > 0) {
-                miss.merge(r.displayName, r.remaining, Integer::sum);
+                miss.compute(r.mergeKey, (k, existing) -> {
+                    if (existing == null) return new CountedComponent(r.displayName, r.remaining);
+                    existing.count += r.remaining;
+                    return existing;
+                });
             }
         }
-        return formatItemMap(miss);
+        return miss.isEmpty() ? null : formatItemMap(miss);
     }
 
     @Nullable

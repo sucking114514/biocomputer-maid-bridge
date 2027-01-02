@@ -2,16 +2,19 @@ package com.lingsan1225.maiddispatch.client;
 
 import com.lingsan1225.maiddispatch.compat.ModCompat;
 import com.lingsan1225.maiddispatch.config.AiClientConfig;
+import com.lingsan1225.maiddispatch.maid.BackpackCourierBinding;
 import com.lingsan1225.maiddispatch.maid.StandardIoTag;
 import com.lingsan1225.maiddispatch.phone.PhoneSyncPayloads;
 import com.lingsan1225.maiddispatch.phone.PhoneWishData;
 import com.lingsan1225.maiddispatch.phone.ProgravityPhoneItem;
 import com.lingsan1225.maiddispatch.phone.ProgravityPhoneMenu;
+import com.lingsan1225.maiddispatch.phone.StationNames;
 import com.lingsan1225.maiddispatch.phone.SupplyKitData;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.components.Button;
 import net.minecraft.client.gui.components.EditBox;
+import net.minecraft.client.gui.components.Tooltip;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.client.gui.screens.inventory.AbstractContainerScreen;
 import net.minecraft.client.renderer.Rect2i;
@@ -38,6 +41,7 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.UUID;
 
@@ -115,7 +119,12 @@ public class ProgravityPhoneScreen extends AbstractContainerScreen<ProgravityPho
         WORKSPACE
     }
 
-    private record QuickStationAction(String label, @Nullable PhoneSyncPayloads.StationCommand command, boolean isAddWorkspace) {}
+    private record QuickStationAction(
+        Component label,
+        @Nullable Component tooltip,
+        @Nullable PhoneSyncPayloads.StationCommand command,
+        boolean isAddWorkspace
+    ) {}
 
     private static final class CartKitRow {
         final String kitId;
@@ -201,16 +210,60 @@ public class ProgravityPhoneScreen extends AbstractContainerScreen<ProgravityPho
     private String recallPopupExpectedText = "";
     private int recallPopupX = 0;
     private int recallPopupY = 0;
+    private int recallPopupW = 74;
     private int lastChatVpBottom = 0;
-    private static final int RECALL_POPUP_W = 74;
+    private static final int RECALL_POPUP_MIN_W = 74;
     private static final int RECALL_POPUP_H = 18;
     private EditBox aiBaseUrlInput;
     private EditBox aiModelInput;
     private EditBox aiApiKeyInput;
     private MultilinePromptBox aiPromptBox;
+    private Button aiComposerClearBtn;
+    private Button aiComposerSendBtn;
     private boolean lastRenderedAiBusy = false;
     private boolean lastRenderedAiDraftReady = false;
     private String lastRenderedAiDraftContact = "";
+
+    private static String tr(String key, Object... args) {
+        return Component.translatable(key, args).getString();
+    }
+
+    private static Component cmdFullName(PhoneSyncPayloads.StationCommand cmd) {
+        return Component.translatable("gui.biocomputer_maid_bridge.station_cmd." + cmd.name().toLowerCase(Locale.ROOT));
+    }
+
+    private static Component cmdShortName(PhoneSyncPayloads.StationCommand cmd) {
+        return Component.translatable("gui.biocomputer_maid_bridge.phone.cmd_short." + cmd.name().toLowerCase(Locale.ROOT));
+    }
+
+    private Component fitButtonLabel(Component raw, int btnWidth) {
+        String s = raw.getString();
+        int maxW = Math.max(12, btnWidth - 8);
+        if (this.font.width(s) <= maxW) {
+            return raw;
+        }
+        return Component.literal(this.font.plainSubstrByWidth(s, Math.max(8, maxW - 6)) + "…");
+    }
+
+    private int getRecallPopupWidth() {
+        return Math.max(RECALL_POPUP_MIN_W, this.font.width(tr("gui.biocomputer_maid_bridge.phone.ai_recall_edit")) + 14);
+    }
+
+    private static String stripRevisionPrefix(String text) {
+        if (text == null) return "";
+        String localizedPrefix = tr("gui.biocomputer_maid_bridge.ai.revision_bubble", "");
+        if (!localizedPrefix.isEmpty() && text.startsWith(localizedPrefix)) {
+            return text.substring(localizedPrefix.length()).trim();
+        }
+        String cnPrefix = "\u3010\u4fee\u6539\u5efa\u8bae\u3011";
+        if (text.startsWith(cnPrefix)) {
+            return text.substring(cnPrefix.length()).trim();
+        }
+        if (text.startsWith("[Revision] ")) {
+            return text.substring("[Revision] ".length()).trim();
+        }
+        return text;
+    }
 
     public ProgravityPhoneScreen(ProgravityPhoneMenu menu, Inventory playerInventory, Component title) {
         super(menu, playerInventory, title);
@@ -313,6 +366,8 @@ public class ProgravityPhoneScreen extends AbstractContainerScreen<ProgravityPho
         this.aiModelInput = null;
         this.aiApiKeyInput = null;
         this.aiPromptBox = null;
+        this.aiComposerClearBtn = null;
+        this.aiComposerSendBtn = null;
 
         int x = this.leftPos;
         int y = this.topPos;
@@ -329,11 +384,14 @@ public class ProgravityPhoneScreen extends AbstractContainerScreen<ProgravityPho
             Component.translatable("gui.biocomputer_maid_bridge.phone_clear_sel"),
             b -> PacketDistributor.sendToServer(new PhoneSyncPayloads.PhoneContactActionPayload(
                 PhoneSyncPayloads.ContactAction.CLEAR_SELECTION, 0, ""))
-        ).bounds(rightEdge - 54, topBtnY, 54, 16).build());
-        rightEdge -= 58;
+        ).bounds(rightEdge - 52, topBtnY, 52, 16).build());
+        rightEdge -= 56;
 
+        Component aiSettingsLabel = this.aiSettingsOpen
+            ? Component.literal("§e").append(Component.translatable("gui.biocomputer_maid_bridge.ai_settings"))
+            : Component.translatable("gui.biocomputer_maid_bridge.ai_settings");
         this.addRenderableWidget(Button.builder(
-            Component.literal(this.aiSettingsOpen ? "§eAI设置" : "AI设置"),
+            aiSettingsLabel,
             b -> {
                 this.aiSettingsOpen = !this.aiSettingsOpen;
                 this.aiKeyRevealed = false;
@@ -349,8 +407,8 @@ public class ProgravityPhoneScreen extends AbstractContainerScreen<ProgravityPho
                 }
                 rebuildControls();
             }
-        ).bounds(rightEdge - 46, topBtnY, 46, 16).build());
-        rightEdge -= 50;
+        ).bounds(rightEdge - 66, topBtnY, 66, 16).build());
+        rightEdge -= 70;
 
         this.addRenderableWidget(Button.builder(
             Component.translatable(this.aiMode ? "gui.biocomputer_maid_bridge.ai_mode_on" : "gui.biocomputer_maid_bridge.ai_mode_off"),
@@ -369,8 +427,8 @@ public class ProgravityPhoneScreen extends AbstractContainerScreen<ProgravityPho
                 rebuildControls();
                 scrollToBottom();
             }
-        ).bounds(rightEdge - 74, topBtnY, 74, 16).build());
-        rightEdge -= 78;
+        ).bounds(rightEdge - 76, topBtnY, 76, 16).build());
+        rightEdge -= 80;
 
         this.addRenderableWidget(Button.builder(
             Component.literal(this.aiHelpOpen ? "§e?" : "?"),
@@ -391,7 +449,9 @@ public class ProgravityPhoneScreen extends AbstractContainerScreen<ProgravityPho
 
         // 左栏底部：改名 + 删好友
         int bottomLeftY = y + this.imageHeight - 30;
-        int aliasW = LEFT_COL_W - 60;
+        int renameW = 34;
+        int removeW = 24;
+        int aliasW = LEFT_COL_W - 10 - renameW - removeW - 4;
         boolean hasContact = selectedIdx >= 0 && selectedIdx < contacts.size();
         boolean selectedIsStation = isSelectedStation();
         boolean canRenameContact = hasContact && !selectedIsStation;
@@ -436,15 +496,21 @@ public class ProgravityPhoneScreen extends AbstractContainerScreen<ProgravityPho
             b -> {
                 ProgravityPhoneItem.ContactEntry selected = getSelectedContact();
                 if (selected != null && !selected.isStation()) {
+                    String typed = aliasInput.getValue().trim();
+                    if (typed.isEmpty()) return;
+                    if (ProgravityPhoneItem.isDefaultAliasToken(selected.kind(), selected.alias())
+                        && typed.equals(displayName(selected).trim())) {
+                        return;
+                    }
                     PacketDistributor.sendToServer(new PhoneSyncPayloads.PhoneContactActionPayload(
-                        PhoneSyncPayloads.ContactAction.RENAME_CONTACT, selectedIdx, aliasInput.getValue()
+                        PhoneSyncPayloads.ContactAction.RENAME_CONTACT, selectedIdx, typed
                     ));
                 }
             }
-        ).bounds(x + LEFT_COL_X + 5 + aliasW + 3, bottomLeftY, 28, 16).build());
+        ).bounds(x + LEFT_COL_X + 5 + aliasW + 2, bottomLeftY, renameW, 16).build());
 
         Button removeBtn = this.addRenderableWidget(Button.builder(
-            Component.literal("删"),
+            Component.translatable("gui.biocomputer_maid_bridge.phone.delete_short"),
             b -> {
                 if (selectedIdx >= 0 && selectedIdx < contacts.size()) {
                     this.pendingDeleteContactIdx = selectedIdx;
@@ -455,7 +521,9 @@ public class ProgravityPhoneScreen extends AbstractContainerScreen<ProgravityPho
                     rebuildControls();
                 }
             }
-        ).bounds(x + LEFT_COL_X + 5 + aliasW + 33, bottomLeftY, 18, 16).build());
+        ).bounds(x + LEFT_COL_X + 5 + aliasW + 2 + renameW + 2, bottomLeftY, removeW, 16)
+            .tooltip(Tooltip.create(Component.translatable("gui.biocomputer_maid_bridge.phone.delete_contact_tip")))
+            .build());
         this.renameBtn.active = canRenameContact;
         removeBtn.active = hasContact;
 
@@ -517,44 +585,54 @@ public class ProgravityPhoneScreen extends AbstractContainerScreen<ProgravityPho
             // 【Create 剪贴板补给单 / 套组管理器视图】
             int lx = x + CLIP_LEFT_X;
             int ly = y + CLIP_LEFT_Y;
-            this.addRenderableWidget(Button.builder(Component.literal("+新建"), b -> startNewKitEdit())
+            this.addRenderableWidget(Button.builder(Component.translatable("gui.biocomputer_maid_bridge.phone.clip_new_kit"), b -> startNewKitEdit())
                 .bounds(lx + CLIP_LEFT_W - 42, ly + 4, 38, 15).build());
 
             int rx = x + CLIP_RIGHT_X;
             int ry = y + CLIP_RIGHT_Y;
             if (!editingKitMode) {
-                this.addRenderableWidget(Button.builder(Component.literal("返回"), b -> {
+                int wBack = 34;
+                int wClear = 36;
+                int wSaveKit = 38;
+                int rEdge = rx + CLIP_RIGHT_W - 4;
+                this.addRenderableWidget(Button.builder(Component.translatable("gui.biocomputer_maid_bridge.phone.back"), b -> {
                     this.clipboardOpen = false;
                     rebuildControls();
-                }).bounds(rx + CLIP_RIGHT_W - 34, ry + 4, 30, 15).build());
+                }).bounds(rEdge - wBack, ry + 4, wBack, 15).build());
+                rEdge -= wBack + 2;
 
-                this.addRenderableWidget(Button.builder(Component.literal("清空"), b -> {
+                this.addRenderableWidget(Button.builder(Component.translatable("gui.biocomputer_maid_bridge.phone.clear"), b -> {
                     PERSISTENT_CART_KITS.clear();
                     PERSISTENT_CART_ITEMS.clear();
                     rebuildControls();
-                }).bounds(rx + CLIP_RIGHT_W - 68, ry + 4, 32, 15).build());
+                }).bounds(rEdge - wClear, ry + 4, wClear, 15).build());
+                rEdge -= wClear + 2;
 
-                Button saveAsKitBtn = this.addRenderableWidget(Button.builder(Component.literal("存套组"), b -> saveCartAsNewKit())
-                    .bounds(rx + CLIP_RIGHT_W - 110, ry + 4, 40, 15).build());
+                Button saveAsKitBtn = this.addRenderableWidget(Button.builder(Component.translatable("gui.biocomputer_maid_bridge.phone.clip_save_as_kit"), b -> saveCartAsNewKit())
+                    .bounds(rEdge - wSaveKit, ry + 4, wSaveKit, 15)
+                    .tooltip(Tooltip.create(Component.translatable("gui.biocomputer_maid_bridge.phone.clip_save_as_kit_tip")))
+                    .build());
                 saveAsKitBtn.active = hasAnyCartEntries();
             } else {
-                this.kitNameInput = new EditBox(this.font, rx + 6, ry + 4, CLIP_RIGHT_W - 84, 15, Component.literal("KitName"));
+                int wCancel = 42;
+                int wSave = 34;
+                this.kitNameInput = new EditBox(this.font, rx + 6, ry + 4, CLIP_RIGHT_W - wCancel - wSave - 14, 15, Component.literal("KitName"));
                 this.kitNameInput.setMaxLength(20);
-                this.kitNameInput.setHint(Component.literal("输入套组名称…"));
+                this.kitNameInput.setHint(Component.translatable("gui.biocomputer_maid_bridge.phone.clip_kit_name_hint"));
                 if (kitNameFocused || !prevKitName.isEmpty()) {
                     this.kitNameInput.setValue(prevKitName);
                     this.kitNameInput.setFocused(kitNameFocused);
                 }
                 this.addRenderableWidget(this.kitNameInput);
 
-                this.addRenderableWidget(Button.builder(Component.literal("保存"), b -> commitEditingKit())
-                    .bounds(rx + CLIP_RIGHT_W - 74, ry + 4, 34, 15).build());
+                this.addRenderableWidget(Button.builder(Component.translatable("gui.biocomputer_maid_bridge.save"), b -> commitEditingKit())
+                    .bounds(rx + CLIP_RIGHT_W - wCancel - wSave - 6, ry + 4, wSave, 15).build());
 
-                this.addRenderableWidget(Button.builder(Component.literal("取消"), b -> {
+                this.addRenderableWidget(Button.builder(Component.translatable("gui.biocomputer_maid_bridge.cancel_task"), b -> {
                     this.editingKitMode = false;
                     this.rightListScroll = 0;
                     rebuildControls();
-                }).bounds(rx + CLIP_RIGHT_W - 38, ry + 4, 34, 15).build());
+                }).bounds(rx + CLIP_RIGHT_W - wCancel - 4, ry + 4, wCancel, 15).build());
             }
 
             // 剪贴板视图内部套组行与清单行迷你按钮透明 Widget 壳
@@ -566,13 +644,15 @@ public class ProgravityPhoneScreen extends AbstractContainerScreen<ProgravityPho
         rebuildGhostSlotHitWidgets(x, y, canOperateRight);
 
         // 物品槽右侧的「+加单」按钮：把当前单件物品一键追加到剪贴板补给单
-        Button addSingleToCartBtn = this.addRenderableWidget(Button.builder(Component.literal("+加单"), b -> {
+        Button addSingleToCartBtn = this.addRenderableWidget(Button.builder(Component.translatable("gui.biocomputer_maid_bridge.phone.attach_add_order"), b -> {
             if (!attachedItem.isEmpty()) {
                 addItemToList(PERSISTENT_CART_ITEMS, attachedItem, DEFAULT_ADD_COUNT);
                 attachedItem = ItemStack.EMPTY;
                 rebuildControls();
             }
-        }).bounds(x + ATTACH_X + ATTACH_W - 36, y + ITEM_SLOT_Y + 1, 31, 16).build());
+        }).bounds(x + ATTACH_X + ATTACH_W - 39, y + ITEM_SLOT_Y + 1, 34, 16)
+            .tooltip(Tooltip.create(Component.translatable("gui.biocomputer_maid_bridge.phone.attach_add_order_tip")))
+            .build());
         addSingleToCartBtn.active = canOperateRight && !attachedItem.isEmpty();
 
         // 底部整行：Create 剪贴板补给单 / 套组切换按钮（左侧预留空间渲染剪贴板图标）
@@ -638,19 +718,23 @@ public class ProgravityPhoneScreen extends AbstractContainerScreen<ProgravityPho
         int btnW = (bw - gap * (count - 1)) / Math.max(1, count);
         for (int i = 0; i < count; i++) {
             QuickStationAction act = quickActions.get(i);
-            Button qb = this.addRenderableWidget(Button.builder(Component.literal(act.label()), b -> {
+            Button.Builder qbBuilder = Button.builder(fitButtonLabel(act.label(), btnW), b -> {
                 if (act.isAddWorkspace()) {
                     sendWorkspaceAction(PhoneSyncPayloads.WorkspaceAction.ADD_SELECTION_BOX);
                 } else if (act.command() != null) {
                     sendStationCommand(act.command());
                 }
-            }).bounds(bx + i * (btnW + gap), barY + 5, btnW, 18).build());
+            }).bounds(bx + i * (btnW + gap), barY + 5, btnW, 18);
+            if (act.tooltip() != null) {
+                qbBuilder.tooltip(Tooltip.create(act.tooltip()));
+            }
+            Button qb = this.addRenderableWidget(qbBuilder.build());
             qb.active = enabled && (!act.isAddWorkspace() || hasCompleteSel);
         }
 
         // 第 2 行：4 大一级分类抽屉 + 工作区抽屉 + 位置附件按钮
         int row2Y = barY + 28;
-        int posBtnW = 92;
+        int posBtnW = 72;
         int drawerAreaW = bw - posBtnW - 4;
         int boxCount = 0;
         ProgravityPhoneItem.ContactEntry sel = getSelectedContact();
@@ -666,22 +750,38 @@ public class ProgravityPhoneScreen extends AbstractContainerScreen<ProgravityPho
             StationDrawerTab.WORKSPACE
         };
         String[] labels = {
-            drawerTabLabel("工程", StationDrawerTab.ENGINEERING),
-            drawerTabLabel("制造", StationDrawerTab.CRAFTING),
-            drawerTabLabel("后勤", StationDrawerTab.LOGISTICS),
-            drawerTabLabel("战术", StationDrawerTab.TACTICS),
-            drawerTabLabel(boxCount > 0 ? ("区(" + boxCount + ")") : "工作区", StationDrawerTab.WORKSPACE)
+            drawerTabLabel(tr("gui.biocomputer_maid_bridge.phone.drawer.engineering"), StationDrawerTab.ENGINEERING),
+            drawerTabLabel(tr("gui.biocomputer_maid_bridge.phone.drawer.crafting"), StationDrawerTab.CRAFTING),
+            drawerTabLabel(tr("gui.biocomputer_maid_bridge.phone.drawer.logistics"), StationDrawerTab.LOGISTICS),
+            drawerTabLabel(tr("gui.biocomputer_maid_bridge.phone.drawer.tactics"), StationDrawerTab.TACTICS),
+            drawerTabLabel(
+                boxCount > 0
+                    ? tr("gui.biocomputer_maid_bridge.phone.drawer.workspace_count", boxCount)
+                    : tr("gui.biocomputer_maid_bridge.phone.drawer.workspace"),
+                StationDrawerTab.WORKSPACE
+            )
+        };
+        Component[] tooltips = {
+            Component.translatable("gui.biocomputer_maid_bridge.phone.drawer_tip.engineering"),
+            Component.translatable("gui.biocomputer_maid_bridge.phone.drawer_tip.crafting"),
+            Component.translatable("gui.biocomputer_maid_bridge.phone.drawer_tip.logistics"),
+            Component.translatable("gui.biocomputer_maid_bridge.phone.drawer_tip.tactics"),
+            Component.translatable("gui.biocomputer_maid_bridge.phone.drawer_tip.workspace")
         };
         int dGap = 3;
-        int eachW = (drawerAreaW - dGap * (tabs.length - 1)) / tabs.length;
+        int[] widths = { 48, 46, 48, 50, drawerAreaW - (48 + 46 + 48 + 50) - dGap * 4 };
+        int curX = bx;
         for (int i = 0; i < tabs.length; i++) {
             StationDrawerTab tab = tabs[i];
-            int w = (i == tabs.length - 1) ? (drawerAreaW - i * (eachW + dGap)) : eachW;
-            Button tb = this.addRenderableWidget(Button.builder(Component.literal(labels[i]), b -> {
+            int w = widths[i];
+            Button tb = this.addRenderableWidget(Button.builder(fitButtonLabel(Component.literal(labels[i]), w), b -> {
                 this.activeStationDrawer = (this.activeStationDrawer == tab) ? StationDrawerTab.NONE : tab;
                 rebuildControls();
-            }).bounds(bx + i * (eachW + dGap), row2Y, w, 18).build());
+            }).bounds(curX, row2Y, w, 18)
+                .tooltip(Tooltip.create(tooltips[i]))
+                .build());
             tb.active = enabled;
+            curX += w + dGap;
         }
 
         Button posAttachBtn = this.addRenderableWidget(Button.builder(getPosAttachLabel(), b -> {
@@ -695,6 +795,13 @@ public class ProgravityPhoneScreen extends AbstractContainerScreen<ProgravityPho
         return this.activeStationDrawer == tab ? ("§e▾" + base) : base;
     }
 
+    private QuickStationAction quickCmd(String prefix, PhoneSyncPayloads.StationCommand cmd) {
+        Component shortLabel = prefix.isEmpty()
+            ? cmdShortName(cmd)
+            : Component.literal(prefix).append(cmdShortName(cmd));
+        return new QuickStationAction(shortLabel, cmdFullName(cmd), cmd, false);
+    }
+
     private List<QuickStationAction> computeContextQuickActions() {
         boolean hasSch = ModCompat.isCreateLoaded() && !attachedSchematic.isEmpty();
         boolean hasCartOrItem = hasAnyCartEntries() || !attachedItem.isEmpty();
@@ -705,21 +812,30 @@ public class ProgravityPhoneScreen extends AbstractContainerScreen<ProgravityPho
         boolean hasWarp = view != null && view.hasWarpUpgrade();
         int activeSupport = view != null ? view.combatSupportActiveCount() : 0;
 
+        QuickStationAction restock = quickCmd("", PhoneSyncPayloads.StationCommand.BACKPACK_RESTOCK);
+        QuickStationAction collect = quickCmd("", PhoneSyncPayloads.StationCommand.BACKPACK_COLLECT);
+        QuickStationAction recallAll = quickCmd("§c", PhoneSyncPayloads.StationCommand.RECALL_ALL);
+
         if (activeSupport > 0) {
             return List.of(
-                new QuickStationAction("§c⚔撤回支援(" + activeSupport + ")", PhoneSyncPayloads.StationCommand.COMBAT_SUPPORT, false),
-                new QuickStationAction("向背包补货", PhoneSyncPayloads.StationCommand.BACKPACK_RESTOCK, false),
-                new QuickStationAction("从背包卸货", PhoneSyncPayloads.StationCommand.BACKPACK_COLLECT, false),
-                new QuickStationAction("§c召回全队", PhoneSyncPayloads.StationCommand.RECALL_ALL, false)
+                new QuickStationAction(
+                    Component.translatable("gui.biocomputer_maid_bridge.phone.quick_recall_support", activeSupport),
+                    Component.translatable("gui.biocomputer_maid_bridge.phone.quick_recall_support_tip", activeSupport),
+                    PhoneSyncPayloads.StationCommand.COMBAT_SUPPORT,
+                    false
+                ),
+                restock,
+                collect,
+                recallAll
             );
         }
 
         if (hasSch) {
             return List.of(
-                new QuickStationAction("§b✦蓝图建造", PhoneSyncPayloads.StationCommand.BUILD_SCHEMATIC, false),
-                new QuickStationAction("整地推平", PhoneSyncPayloads.StationCommand.TERRAFORM_CLEAR, false),
-                new QuickStationAction("向背包补货", PhoneSyncPayloads.StationCommand.BACKPACK_RESTOCK, false),
-                new QuickStationAction("§c召回全队", PhoneSyncPayloads.StationCommand.RECALL_ALL, false)
+                quickCmd("§b✦", PhoneSyncPayloads.StationCommand.BUILD_SCHEMATIC),
+                quickCmd("", PhoneSyncPayloads.StationCommand.TERRAFORM_CLEAR),
+                restock,
+                recallAll
             );
         }
         if (hasCartOrItem) {
@@ -729,74 +845,79 @@ public class ProgravityPhoneScreen extends AbstractContainerScreen<ProgravityPho
                 String path = id != null ? id.getPath() : "";
                 if (probe.getItem() instanceof net.minecraft.world.item.PotionItem) {
                     return List.of(
-                        new QuickStationAction("§d✦批量酿造", PhoneSyncPayloads.StationCommand.BREW_POTION, false),
-                        new QuickStationAction("向背包补货", PhoneSyncPayloads.StationCommand.BACKPACK_RESTOCK, false),
-                        new QuickStationAction("从背包卸货", PhoneSyncPayloads.StationCommand.BACKPACK_COLLECT, false),
-                        new QuickStationAction("§c召回全队", PhoneSyncPayloads.StationCommand.RECALL_ALL, false)
+                        quickCmd("§d✦", PhoneSyncPayloads.StationCommand.BREW_POTION),
+                        restock,
+                        collect,
+                        recallAll
                     );
                 }
                 if (probe.isDamaged() || probe.isEnchanted()) {
                     return List.of(
-                        new QuickStationAction("§b✦铁砧修补", PhoneSyncPayloads.StationCommand.ANVIL_REPAIR, false),
-                        new QuickStationAction("§e✦砂轮祛魔", PhoneSyncPayloads.StationCommand.GRIND_DISENCHANT, false),
-                        new QuickStationAction("向背包补货", PhoneSyncPayloads.StationCommand.BACKPACK_RESTOCK, false),
-                        new QuickStationAction("§c召回全队", PhoneSyncPayloads.StationCommand.RECALL_ALL, false)
+                        quickCmd("§b✦", PhoneSyncPayloads.StationCommand.ANVIL_REPAIR),
+                        quickCmd("§e✦", PhoneSyncPayloads.StationCommand.GRIND_DISENCHANT),
+                        restock,
+                        recallAll
                     );
                 }
                 if (path.contains("seeds") || path.contains("sapling") || path.equals("carrot") || path.equals("potato")) {
                     return List.of(
-                        new QuickStationAction("§a✦开荒播种", PhoneSyncPayloads.StationCommand.FARM_SETUP, false),
-                        new QuickStationAction("§e✦种子堆肥", PhoneSyncPayloads.StationCommand.COMPOST, false),
-                        new QuickStationAction("向背包补货", PhoneSyncPayloads.StationCommand.BACKPACK_RESTOCK, false),
-                        new QuickStationAction("§c召回全队", PhoneSyncPayloads.StationCommand.RECALL_ALL, false)
+                        quickCmd("§a✦", PhoneSyncPayloads.StationCommand.FARM_SETUP),
+                        quickCmd("§e✦", PhoneSyncPayloads.StationCommand.COMPOST),
+                        restock,
+                        recallAll
                     );
                 }
                 if (path.contains("raw_") || path.contains("_ore") || path.startsWith("beef") || path.startsWith("porkchop")
                     || path.startsWith("mutton") || path.startsWith("chicken") || path.equals("sand") || path.equals("cobblestone")) {
                     return List.of(
-                        new QuickStationAction("§6✦智能烧炼", PhoneSyncPayloads.StationCommand.SMART_SMELT, false),
-                        new QuickStationAction("§b✦工作台手搓", PhoneSyncPayloads.StationCommand.WORKBENCH_CRAFT, false),
-                        new QuickStationAction("向背包补货", PhoneSyncPayloads.StationCommand.BACKPACK_RESTOCK, false),
-                        new QuickStationAction("§c召回全队", PhoneSyncPayloads.StationCommand.RECALL_ALL, false)
+                        quickCmd("§6✦", PhoneSyncPayloads.StationCommand.SMART_SMELT),
+                        quickCmd("§b✦", PhoneSyncPayloads.StationCommand.WORKBENCH_CRAFT),
+                        restock,
+                        recallAll
                     );
                 }
                 if (path.contains("stairs") || path.contains("slab") || path.contains("wall") || path.contains("chiseled")) {
                     return List.of(
-                        new QuickStationAction("§b✦批量切石", PhoneSyncPayloads.StationCommand.STONECUT, false),
-                        new QuickStationAction("§e✦工作台手搓", PhoneSyncPayloads.StationCommand.WORKBENCH_CRAFT, false),
-                        new QuickStationAction("向背包补货", PhoneSyncPayloads.StationCommand.BACKPACK_RESTOCK, false),
-                        new QuickStationAction("§c召回全队", PhoneSyncPayloads.StationCommand.RECALL_ALL, false)
+                        quickCmd("§b✦", PhoneSyncPayloads.StationCommand.STONECUT),
+                        quickCmd("§e✦", PhoneSyncPayloads.StationCommand.WORKBENCH_CRAFT),
+                        restock,
+                        recallAll
                     );
                 }
             }
             return List.of(
-                new QuickStationAction("§e✦工作台手搓", PhoneSyncPayloads.StationCommand.WORKBENCH_CRAFT, false),
-                new QuickStationAction("§6✦工厂制造", PhoneSyncPayloads.StationCommand.FACTORY_PRODUCE, false),
-                new QuickStationAction("§b✦向背包补货", PhoneSyncPayloads.StationCommand.BACKPACK_RESTOCK, false),
-                new QuickStationAction("§c召回全队", PhoneSyncPayloads.StationCommand.RECALL_ALL, false)
+                quickCmd("§e✦", PhoneSyncPayloads.StationCommand.WORKBENCH_CRAFT),
+                quickCmd("§6✦", PhoneSyncPayloads.StationCommand.FACTORY_PRODUCE),
+                quickCmd("§b✦", PhoneSyncPayloads.StationCommand.BACKPACK_RESTOCK),
+                recallAll
             );
         }
         if (hasSel) {
             return List.of(
-                new QuickStationAction("§b✦整地推平", PhoneSyncPayloads.StationCommand.TERRAFORM_CLEAR, false),
-                new QuickStationAction("§6✦区块挖矿", PhoneSyncPayloads.StationCommand.CHUNK_MINING, false),
-                new QuickStationAction("§a✦+加工作区", null, true),
-                new QuickStationAction("§e✦区域插火把", PhoneSyncPayloads.StationCommand.LIGHT_AREA, false)
+                quickCmd("§b✦", PhoneSyncPayloads.StationCommand.TERRAFORM_CLEAR),
+                quickCmd("§6✦", PhoneSyncPayloads.StationCommand.CHUNK_MINING),
+                new QuickStationAction(
+                    Component.translatable("gui.biocomputer_maid_bridge.phone.quick_add_workspace"),
+                    Component.translatable("gui.biocomputer_maid_bridge.phone.quick_add_workspace_tip"),
+                    null,
+                    true
+                ),
+                quickCmd("§e✦", PhoneSyncPayloads.StationCommand.LIGHT_AREA)
             );
         }
         if (hasWarp) {
             return List.of(
-                new QuickStationAction("§d⚔女仆支援", PhoneSyncPayloads.StationCommand.COMBAT_SUPPORT, false),
-                new QuickStationAction("伐木造林", PhoneSyncPayloads.StationCommand.LUMBERJACK, false),
-                new QuickStationAction("从背包卸货", PhoneSyncPayloads.StationCommand.BACKPACK_COLLECT, false),
-                new QuickStationAction("§c召回全队", PhoneSyncPayloads.StationCommand.RECALL_ALL, false)
+                quickCmd("§d⚔", PhoneSyncPayloads.StationCommand.COMBAT_SUPPORT),
+                quickCmd("", PhoneSyncPayloads.StationCommand.LUMBERJACK),
+                collect,
+                recallAll
             );
         }
         return List.of(
-            new QuickStationAction("农田收种", PhoneSyncPayloads.StationCommand.FARM, false),
-            new QuickStationAction("伐木造林", PhoneSyncPayloads.StationCommand.LUMBERJACK, false),
-            new QuickStationAction("从背包卸货", PhoneSyncPayloads.StationCommand.BACKPACK_COLLECT, false),
-            new QuickStationAction("§c召回全队", PhoneSyncPayloads.StationCommand.RECALL_ALL, false)
+            quickCmd("", PhoneSyncPayloads.StationCommand.FARM),
+            quickCmd("", PhoneSyncPayloads.StationCommand.LUMBERJACK),
+            collect,
+            recallAll
         );
     }
 
@@ -905,24 +1026,29 @@ public class ProgravityPhoneScreen extends AbstractContainerScreen<ProgravityPho
         if (this.activeStationDrawer == StationDrawerTab.WORKSPACE) {
             ProgravityPhoneItem.ContactEntry sel = getSelectedContact();
             int boxCount = sel != null ? PhoneClientHandlers.getContactView(sel.contactKey()).workspaceBoxes().size() : 0;
-            int wAdd = 128;
-            int wUndo = 100;
+            int wAdd = 132;
+            int wUndo = 104;
             int wClear = dw - wAdd - wUndo - gap * 2;
 
             Button addBtn = this.addRenderableWidget(Button.builder(
-                Component.literal(hasCompleteSel ? "§a+追加当前选区盒" : "§7+请先框选区域"),
+                fitButtonLabel(
+                    Component.translatable(hasCompleteSel
+                        ? "gui.biocomputer_maid_bridge.phone.ws_add_box"
+                        : "gui.biocomputer_maid_bridge.phone.ws_need_sel"),
+                    wAdd
+                ),
                 b -> sendWorkspaceAction(PhoneSyncPayloads.WorkspaceAction.ADD_SELECTION_BOX)
             ).bounds(dx, btnY, wAdd, btnH).build());
             addBtn.active = hasCompleteSel;
 
             Button undoBtn = this.addRenderableWidget(Button.builder(
-                Component.literal("撤销最近一盒"),
+                fitButtonLabel(Component.translatable("gui.biocomputer_maid_bridge.phone.ws_undo_box"), wUndo),
                 b -> sendWorkspaceAction(PhoneSyncPayloads.WorkspaceAction.UNDO_LAST_BOX)
             ).bounds(dx + wAdd + gap, btnY, wUndo, btnH).build());
             undoBtn.active = boxCount > 0;
 
             Button clearBtn = this.addRenderableWidget(Button.builder(
-                Component.literal("§c清空工作区"),
+                fitButtonLabel(Component.translatable("gui.biocomputer_maid_bridge.phone.ws_clear_all"), wClear),
                 b -> sendWorkspaceAction(PhoneSyncPayloads.WorkspaceAction.CLEAR_ALL_BOXES)
             ).bounds(dx + wAdd + wUndo + gap * 2, btnY, wClear, btnH).build());
             clearBtn.active = boxCount > 0;
@@ -943,7 +1069,7 @@ public class ProgravityPhoneScreen extends AbstractContainerScreen<ProgravityPho
             String activeTag = getActiveBackpackTargetTag(sel.contactKey(), bpLabels);
             Component targetText = activeTag.isEmpty()
                 ? Component.translatable("gui.biocomputer_maid_bridge.bp_target_all")
-                : Component.translatable("gui.biocomputer_maid_bridge.bp_target_one", StandardIoTag.displayLabel(activeTag));
+                : Component.translatable("gui.biocomputer_maid_bridge.bp_target_one", BackpackCourierBinding.displayLabelComponent(activeTag));
             Button bpBtn = this.addRenderableWidget(Button.builder(
                 Component.literal(bpLabels.size() >= 2 ? "§e⇄ " : "§b✦ ").append(targetText),
                 b -> cycleBackpackTargetTag(sel.contactKey(), bpLabels)
@@ -965,15 +1091,25 @@ public class ProgravityPhoneScreen extends AbstractContainerScreen<ProgravityPho
             for (int i = 0; i < rowCnt; i++) {
                 PhoneSyncPayloads.StationCommand cmd = cmds.get(start + i);
                 int w = (i == rowCnt - 1) ? (dw - i * (eachW + gap)) : eachW;
-                String label = cmd.displayName();
+                Component rawLabel;
+                Component tipComp = cmdFullName(cmd);
                 if (cmd == PhoneSyncPayloads.StationCommand.COMBAT_SUPPORT) {
-                    label = activeSupport > 0 ? ("§c⚔撤回(" + activeSupport + ")") : "§d⚔女仆支援";
+                    rawLabel = activeSupport > 0
+                        ? Component.translatable("gui.biocomputer_maid_bridge.phone.drawer_recall_support", activeSupport)
+                        : Component.literal("§d⚔").append(cmdShortName(cmd));
+                    if (activeSupport > 0) {
+                        tipComp = Component.translatable("gui.biocomputer_maid_bridge.phone.quick_recall_support_tip", activeSupport);
+                    }
+                } else {
+                    rawLabel = cmdShortName(cmd);
                 }
-                this.addRenderableWidget(Button.builder(Component.literal(label), b -> {
+                this.addRenderableWidget(Button.builder(fitButtonLabel(rawLabel, w), b -> {
                     sendStationCommand(cmd);
                     this.activeStationDrawer = StationDrawerTab.NONE;
                     rebuildControls();
-                }).bounds(dx + i * (eachW + gap), ry, w, btnH).build());
+                }).bounds(dx + i * (eachW + gap), ry, w, btnH)
+                    .tooltip(Tooltip.create(tipComp))
+                    .build());
             }
         }
     }
@@ -1049,7 +1185,7 @@ public class ProgravityPhoneScreen extends AbstractContainerScreen<ProgravityPho
 
         if (!PhoneSyncPayloads.isNbtWithinByteLimit(itemStackTag, PhoneSyncPayloads.MAX_SINGLE_STACK_NBT_BYTES)
             || !PhoneSyncPayloads.isNbtWithinByteLimit(extraItemListTag, PhoneSyncPayloads.MAX_ITEM_LIST_NBT_BYTES)) {
-            notifyClientNbtTooLarge("所选物品或补给单附加数据过大（超协议上限），请精简重型 NBT 物品后重试！");
+            notifyClientNbtTooLarge(tr("gui.biocomputer_maid_bridge.phone.err_item_nbt_too_large"));
             return;
         }
 
@@ -1109,21 +1245,24 @@ public class ProgravityPhoneScreen extends AbstractContainerScreen<ProgravityPho
         int py = y + RIGHT_AREA_Y + 8;
         int pw = RIGHT_AREA_W - 20;
 
-        this.addRenderableWidget(Button.builder(Component.literal("返回"), b -> {
+        this.addRenderableWidget(Button.builder(Component.translatable("gui.biocomputer_maid_bridge.phone.back"), b -> {
             this.aiHelpOpen = false;
             rebuildControls();
         }).bounds(px + pw - 42, py, 42, 16).build());
 
         List<String> examples = new ArrayList<>();
-        examples.add("把选区内的地形推平，然后每隔几格插上火把照明");
-        examples.add("砍掉这片选区的树并自动补种树苗，顺便把掉落物扫回仓库");
+        examples.add(tr("gui.biocomputer_maid_bridge.phone.ai_help_sample1"));
+        examples.add(tr("gui.biocomputer_maid_bridge.phone.ai_help_sample2"));
         if (ModCompat.isBiotechLoaded()) {
-            examples.add("每 20 tick 检查选区菜地是否全熟，全熟就派女仆收菜并通知我");
+            examples.add(tr("gui.biocomputer_maid_bridge.phone.ai_help_sample3"));
         }
         int rowY = py + 48;
         for (int i = 0; i < examples.size(); i++) {
             final String sample = examples.get(i);
-            String shortLabel = (i + 1) + ". " + (sample.length() > 26 ? sample.substring(0, 25) + "…" : sample);
+            String full = (i + 1) + ". " + sample;
+            String shortLabel = this.font.width(full) > pw - 14
+                ? (this.font.plainSubstrByWidth(full, pw - 20) + "…")
+                : full;
             this.addRenderableWidget(Button.builder(Component.literal("§b" + shortLabel), b -> {
                 this.aiHelpOpen = false;
                 this.aiMode = true;
@@ -1131,7 +1270,9 @@ public class ProgravityPhoneScreen extends AbstractContainerScreen<ProgravityPho
                 this.aiPromptDraft = sample;
                 this.aiComposerOpen = true;
                 rebuildControls();
-            }).bounds(px, rowY + i * 42, pw, 22).build());
+            }).bounds(px, rowY + i * 42, pw, 22)
+                .tooltip(Tooltip.create(Component.literal(sample)))
+                .build());
         }
     }
 
@@ -1149,20 +1290,20 @@ public class ProgravityPhoneScreen extends AbstractContainerScreen<ProgravityPho
             int barW = CHAT_W - 12;
             int gap = 3;
             if (draft.isStation()) {
-                int wCancel = 36;
-                int wRevise = 58;
+                int wCancel = 44;
+                int wRevise = 56;
                 int execW = barW - wRevise - wCancel - gap * 2;
                 int stepCount = draft.stationActions().size();
-                String execLabel = (stepCount > 1 && draft.serialExecution())
-                    ? ("§a✓ 串行执行(" + stepCount + "步)")
-                    : "§a✓ 执行 AI 调度方案";
-                this.addRenderableWidget(Button.builder(Component.literal(execLabel), b -> {
+                Component execLabel = (stepCount > 1 && draft.serialExecution())
+                    ? Component.translatable("gui.biocomputer_maid_bridge.phone.ai_exec_serial", stepCount)
+                    : Component.translatable("gui.biocomputer_maid_bridge.phone.ai_exec_plan");
+                this.addRenderableWidget(Button.builder(fitButtonLabel(execLabel, execW), b -> {
                     executeAiStationDraft(draft);
                     AiAssistantClient.clearDraft(key);
                     this.aiRevisionBase = null;
                     rebuildControls();
                 }).bounds(barX, barY, execW, 18).build());
-                this.addRenderableWidget(Button.builder(Component.literal("§e✎ 修改方案"), b -> {
+                this.addRenderableWidget(Button.builder(fitButtonLabel(Component.translatable("gui.biocomputer_maid_bridge.phone.ai_revise_plan"), wRevise), b -> {
                     this.aiRevisionBase = draft;
                     this.aiPromptDraft = "";
                     this.aiComposerOpen = true;
@@ -1175,7 +1316,7 @@ public class ProgravityPhoneScreen extends AbstractContainerScreen<ProgravityPho
                         this.aiPromptBox.setFocused(true);
                     }
                 }).bounds(barX + execW + gap, barY, wRevise, 18).build());
-                this.addRenderableWidget(Button.builder(Component.literal("取消"), b -> {
+                this.addRenderableWidget(Button.builder(Component.translatable("gui.biocomputer_maid_bridge.cancel_task"), b -> {
                     AiAssistantClient.clearDraft(key);
                     this.aiRevisionBase = null;
                     rebuildControls();
@@ -1192,22 +1333,28 @@ public class ProgravityPhoneScreen extends AbstractContainerScreen<ProgravityPho
                 int wPreset = remain - wRun - wSave;
                 int cx = barX;
 
-                this.addRenderableWidget(Button.builder(Component.literal("§a写入并启动"), b -> {
+                this.addRenderableWidget(Button.builder(fitButtonLabel(Component.translatable("gui.biocomputer_maid_bridge.phone.ai_write_run"), wRun), b -> {
                     submitAiProgramApply(key, PhoneSyncPayloads.AiApplyMode.SAVE_AND_RUN, draft, false);
-                }).bounds(cx, barY, wRun, 18).build());
+                }).bounds(cx, barY, wRun, 18)
+                    .tooltip(Tooltip.create(Component.translatable("gui.biocomputer_maid_bridge.phone.ai_write_run_tip")))
+                    .build());
                 cx += wRun + gap;
 
-                this.addRenderableWidget(Button.builder(Component.literal("仅写入"), b -> {
+                this.addRenderableWidget(Button.builder(fitButtonLabel(Component.translatable("gui.biocomputer_maid_bridge.phone.ai_write_only"), wSave), b -> {
                     submitAiProgramApply(key, PhoneSyncPayloads.AiApplyMode.SAVE_ONLY, draft, false);
-                }).bounds(cx, barY, wSave, 18).build());
+                }).bounds(cx, barY, wSave, 18)
+                    .tooltip(Tooltip.create(Component.translatable("gui.biocomputer_maid_bridge.phone.ai_write_only_tip")))
+                    .build());
                 cx += wSave + gap;
 
-                this.addRenderableWidget(Button.builder(Component.literal("存预设"), b -> {
+                this.addRenderableWidget(Button.builder(fitButtonLabel(Component.translatable("gui.biocomputer_maid_bridge.phone.ai_save_preset"), wPreset), b -> {
                     submitAiProgramApply(key, PhoneSyncPayloads.AiApplyMode.SAVE_AS_PRESET, draft, true);
-                }).bounds(cx, barY, wPreset, 18).build());
+                }).bounds(cx, barY, wPreset, 18)
+                    .tooltip(Tooltip.create(Component.translatable("gui.biocomputer_maid_bridge.phone.ai_save_preset_tip")))
+                    .build());
                 cx += wPreset + gap;
 
-                this.addRenderableWidget(Button.builder(Component.literal("§e修改"), b -> {
+                this.addRenderableWidget(Button.builder(fitButtonLabel(Component.translatable("gui.biocomputer_maid_bridge.phone.ai_revise_short"), wRevise), b -> {
                     this.aiRevisionBase = draft;
                     this.aiPromptDraft = "";
                     this.aiComposerOpen = true;
@@ -1219,15 +1366,19 @@ public class ProgravityPhoneScreen extends AbstractContainerScreen<ProgravityPho
                         this.setFocused(this.aiPromptBox);
                         this.aiPromptBox.setFocused(true);
                     }
-                }).bounds(cx, barY, wRevise, 18).build());
+                }).bounds(cx, barY, wRevise, 18)
+                    .tooltip(Tooltip.create(Component.translatable("gui.biocomputer_maid_bridge.phone.ai_revise_plan")))
+                    .build());
                 cx += wRevise + gap;
 
                 if (hasBk) {
-                    this.addRenderableWidget(Button.builder(Component.literal("§e回滚"), b -> {
+                    this.addRenderableWidget(Button.builder(fitButtonLabel(Component.translatable("gui.biocomputer_maid_bridge.phone.ai_rollback_short"), wRollback), b -> {
                         PacketDistributor.sendToServer(new PhoneSyncPayloads.AiApplyProgramPayload(
                             key, PhoneSyncPayloads.AiApplyMode.ROLLBACK, "", "", ""
                         ));
-                    }).bounds(cx, barY, wRollback, 18).build());
+                    }).bounds(cx, barY, wRollback, 18)
+                        .tooltip(Tooltip.create(Component.translatable("gui.biocomputer_maid_bridge.phone.ai_rollback_old")))
+                        .build());
                     cx += wRollback + gap;
                 }
 
@@ -1241,7 +1392,7 @@ public class ProgravityPhoneScreen extends AbstractContainerScreen<ProgravityPho
 
         // 发射台第 1 行：AI 状态条 + 可选「回滚旧程序」快捷按钮
         if (enabled && sel != null && !sel.isStation() && AiAssistantClient.hasBackup(key) && (draft == null || !draft.readyToApply())) {
-            this.addRenderableWidget(Button.builder(Component.literal("§e↺ 回滚旧程序"), b -> {
+            this.addRenderableWidget(Button.builder(fitButtonLabel(Component.translatable("gui.biocomputer_maid_bridge.phone.ai_rollback_old"), 78), b -> {
                 PacketDistributor.sendToServer(new PhoneSyncPayloads.AiApplyProgramPayload(
                     key, PhoneSyncPayloads.AiApplyMode.ROLLBACK, "", "", ""
                 ));
@@ -1255,18 +1406,22 @@ public class ProgravityPhoneScreen extends AbstractContainerScreen<ProgravityPho
         int sendW = hasDraftText ? 48 : 0;
         int composeW = bw - posBtnW - (hasDraftText ? (sendW + 8) : 4);
 
-        String composeLabel;
+        Component composeLabel;
         if (busy) {
-            composeLabel = "§e⏳ AI 思考中…";
+            composeLabel = Component.translatable("gui.biocomputer_maid_bridge.phone.ai_thinking");
         } else if (hasDraftText) {
             String oneLine = this.aiPromptDraft.replace('\n', ' ').trim();
-            String preview = this.font.plainSubstrByWidth(oneLine, Math.max(36, composeW - 62));
-            composeLabel = "§b✎ 继续编辑：" + preview;
+            String prefix = tr("gui.biocomputer_maid_bridge.phone.ai_edit_draft_prefix");
+            String preview = this.font.plainSubstrByWidth(oneLine, Math.max(30, composeW - this.font.width(prefix) - 12));
+            composeLabel = Component.literal(prefix + preview);
         } else {
-            composeLabel = "§b✎ 编写 AI 提示词…";
+            composeLabel = fitButtonLabel(
+                Component.literal("§b✎ ").append(Component.translatable("gui.biocomputer_maid_bridge.ai_input_hint")),
+                composeW
+            );
         }
 
-        Button openComposerBtn = this.addRenderableWidget(Button.builder(Component.literal(composeLabel), b -> {
+        Button openComposerBtn = this.addRenderableWidget(Button.builder(composeLabel, b -> {
             this.aiComposerOpen = true;
             this.aiSettingsOpen = false;
             this.clipboardOpen = false;
@@ -1275,12 +1430,16 @@ public class ProgravityPhoneScreen extends AbstractContainerScreen<ProgravityPho
                 this.setFocused(this.aiPromptBox);
                 this.aiPromptBox.setFocused(true);
             }
-        }).bounds(bx, y + BAR_Y + 28, composeW, 18).build());
+        }).bounds(bx, y + BAR_Y + 28, composeW, 18)
+            .tooltip(Tooltip.create(Component.translatable("gui.biocomputer_maid_bridge.ai_input_hint")))
+            .build());
         openComposerBtn.active = enabled && !busy;
 
         if (hasDraftText) {
             Button sendAiBtn = this.addRenderableWidget(Button.builder(
-                Component.literal(busy ? "思考中" : "发送AI"),
+                Component.translatable(busy
+                    ? "gui.biocomputer_maid_bridge.phone.ai_sending_short"
+                    : "gui.biocomputer_maid_bridge.phone.ai_send_short"),
                 b -> sendAiPrompt(this.aiPromptDraft)
             ).bounds(bx + composeW + 4, y + BAR_Y + 28, sendW, 18).build());
             sendAiBtn.active = enabled && !busy;
@@ -1301,7 +1460,7 @@ public class ProgravityPhoneScreen extends AbstractContainerScreen<ProgravityPho
         int py = y + RIGHT_AREA_Y + 8;
         int pw = RIGHT_AREA_W - 20;
 
-        this.addRenderableWidget(Button.builder(Component.literal("返回聊天"), b -> {
+        this.addRenderableWidget(Button.builder(fitButtonLabel(Component.translatable("gui.biocomputer_maid_bridge.phone.back_to_chat"), 56), b -> {
             if (this.aiPromptBox != null) {
                 this.aiPromptDraft = this.aiPromptBox.getValue();
             }
@@ -1312,7 +1471,7 @@ public class ProgravityPhoneScreen extends AbstractContainerScreen<ProgravityPho
 
         // 大面积原版多行文本框（兼顾 EditBox 接口）
         Component hintText = this.aiRevisionBase != null
-            ? Component.literal("请输入对上一版 AI 方案的修改建议，例如：不要挖平，只要中间挖一格倒水并种土豆…")
+            ? Component.translatable("gui.biocomputer_maid_bridge.phone.ai_revision_hint")
             : Component.translatable("gui.biocomputer_maid_bridge.ai_composer_hint");
         this.aiPromptBox = new MultilinePromptBox(
             this.font,
@@ -1325,7 +1484,10 @@ public class ProgravityPhoneScreen extends AbstractContainerScreen<ProgravityPho
             800
         );
         this.aiPromptBox.setValue(this.aiPromptDraft);
-        this.aiPromptBox.setResponder(v -> this.aiPromptDraft = v);
+        this.aiPromptBox.setResponder(v -> {
+            this.aiPromptDraft = v == null ? "" : v;
+            refreshAiComposerSendState();
+        });
         this.aiPromptBox.setEditable(enabled && !AiAssistantClient.isBusy());
         this.aiPromptBox.active = enabled;
         this.aiPromptBox.setFocused(enabled && (promptFocused || !AiAssistantClient.isBusy()));
@@ -1345,23 +1507,63 @@ public class ProgravityPhoneScreen extends AbstractContainerScreen<ProgravityPho
         // 底部主操作栏：[清空] + [✦ 发送给 AI]
         int bottomY = py + 202;
         int clearW = 54;
-        Button clearBtn = this.addRenderableWidget(Button.builder(Component.literal("清空"), b -> {
+        this.aiComposerClearBtn = this.addRenderableWidget(Button.builder(Component.translatable("gui.biocomputer_maid_bridge.phone.clear"), b -> {
             this.aiPromptDraft = "";
             if (this.aiPromptBox != null) {
                 this.aiPromptBox.setValue("");
                 this.setFocused(this.aiPromptBox);
                 this.aiPromptBox.setFocused(true);
             }
+            refreshAiComposerSendState();
         }).bounds(px, bottomY, clearW, 20).build());
-        clearBtn.active = enabled && !AiAssistantClient.isBusy();
+        this.aiComposerClearBtn.active = enabled && !AiAssistantClient.isBusy();
 
-        Button sendBtn = this.addRenderableWidget(Button.builder(
-            Component.literal(AiAssistantClient.isBusy()
-                ? "⏳ 思考中…"
-                : (this.aiRevisionBase != null ? "§e✎ 提交修改建议" : "§a✦ 发送给 AI")),
+        this.aiComposerSendBtn = this.addRenderableWidget(Button.builder(
+            Component.translatable(AiAssistantClient.isBusy()
+                ? "gui.biocomputer_maid_bridge.phone.ai_thinking_short"
+                : (this.aiRevisionBase != null
+                    ? "gui.biocomputer_maid_bridge.phone.ai_submit_revision"
+                    : "gui.biocomputer_maid_bridge.phone.ai_send_btn")),
             b -> sendAiPrompt(this.aiPromptBox != null ? this.aiPromptBox.getValue() : this.aiPromptDraft)
         ).bounds(px + clearW + 6, bottomY, pw - clearW - 6, 20).build());
-        sendBtn.active = enabled && !AiAssistantClient.isBusy();
+        refreshAiComposerSendState();
+    }
+
+    private boolean canSendAiComposerPrompt() {
+        if (!this.aiComposerOpen || !this.aiMode || this.clipboardOpen) return false;
+        if (getSelectedContact() == null || isSelectedContactUnavailable()) return false;
+        if (AiAssistantClient.isBusy()) return false;
+        String current = this.aiPromptBox != null ? this.aiPromptBox.getValue() : this.aiPromptDraft;
+        return current != null && !current.isBlank();
+    }
+
+    private void refreshAiComposerSendState() {
+        if (this.aiComposerSendBtn != null) {
+            this.aiComposerSendBtn.active = canSendAiComposerPrompt();
+        }
+    }
+
+    private void syncAiComposerRuntimeState() {
+        if (!this.aiComposerOpen || !this.aiMode || this.aiSettingsOpen || this.clipboardOpen) return;
+        boolean nowBusy = AiAssistantClient.isBusy();
+        boolean canOperate = getSelectedContact() != null && !isSelectedContactUnavailable();
+        if (nowBusy != this.lastRenderedAiBusy) {
+            this.lastRenderedAiBusy = nowBusy;
+            if (this.aiPromptBox != null) {
+                this.aiPromptBox.setEditable(canOperate && !nowBusy);
+            }
+            if (this.aiComposerClearBtn != null) {
+                this.aiComposerClearBtn.active = canOperate && !nowBusy;
+            }
+            if (this.aiComposerSendBtn != null) {
+                this.aiComposerSendBtn.setMessage(Component.translatable(nowBusy
+                    ? "gui.biocomputer_maid_bridge.phone.ai_thinking_short"
+                    : (this.aiRevisionBase != null
+                        ? "gui.biocomputer_maid_bridge.phone.ai_submit_revision"
+                        : "gui.biocomputer_maid_bridge.phone.ai_send_btn")));
+            }
+        }
+        refreshAiComposerSendState();
     }
 
     private void rebuildAiSettingsPanel(
@@ -1374,11 +1576,11 @@ public class ProgravityPhoneScreen extends AbstractContainerScreen<ProgravityPho
         int py = y + RIGHT_AREA_Y + 8;
         int pw = RIGHT_AREA_W - 20;
 
-        this.addRenderableWidget(Button.builder(Component.literal("返回"), b -> {
+        this.addRenderableWidget(Button.builder(Component.translatable("gui.biocomputer_maid_bridge.phone.back"), b -> {
             this.aiSettingsOpen = false;
             this.aiKeyRevealed = false;
             rebuildControls();
-        }).bounds(px + pw - 36, py, 36, 16).build());
+        }).bounds(px + pw - 40, py, 40, 16).build());
 
         int fieldX = px + 60;
         int fieldW = pw - 60;
@@ -1406,67 +1608,84 @@ public class ProgravityPhoneScreen extends AbstractContainerScreen<ProgravityPho
         } else {
             this.aiApiKeyInput.setValue(keyFocused ? prevKey : "");
             boolean hasExisting = !AiClientConfig.getApiKey().isEmpty();
-            this.aiApiKeyInput.setHint(Component.literal(hasExisting
-                ? ("已存 " + AiClientConfig.maskedApiKey() + "（留空保持不变）")
-                : "输入 API Key（本地免密可留空）"));
+            this.aiApiKeyInput.setHint(hasExisting
+                ? Component.translatable("gui.biocomputer_maid_bridge.phone.ai_key_saved_hint", AiClientConfig.maskedApiKey())
+                : Component.translatable("gui.biocomputer_maid_bridge.phone.ai_key_input_hint"));
             this.aiApiKeyInput.setFormatter((s, idx) -> FormattedCharSequence.forward("*".repeat(s.length()), Style.EMPTY));
         }
         this.aiApiKeyInput.setFocused(keyFocused);
         this.addRenderableWidget(this.aiApiKeyInput);
 
-        this.addRenderableWidget(Button.builder(Component.literal(this.aiKeyRevealed ? "隐藏" : "显示"), b -> {
-            this.aiKeyRevealed = !this.aiKeyRevealed;
-            rebuildControls();
-        }).bounds(fieldX + keyW + 4, py + 78, 40, 18).build());
+        this.addRenderableWidget(Button.builder(
+            Component.translatable(this.aiKeyRevealed
+                ? "gui.biocomputer_maid_bridge.phone.ai_key_hide"
+                : "gui.biocomputer_maid_bridge.phone.ai_key_show"),
+            b -> {
+                this.aiKeyRevealed = !this.aiKeyRevealed;
+                rebuildControls();
+            }
+        ).bounds(fieldX + keyW + 4, py + 78, 40, 18).build());
 
         // 4. 超时与自修复轮数切换
         int row4Y = py + 108;
         int halfW = (pw - 6) / 2;
-        this.addRenderableWidget(Button.builder(Component.literal("超时：" + aiDraftTimeout + " 秒"), b -> {
-            int[] opts = { 15, 30, 45, 60, 90 };
-            int next = opts[0];
-            for (int i = 0; i < opts.length; i++) {
-                if (opts[i] == aiDraftTimeout) {
-                    next = opts[(i + 1) % opts.length];
-                    break;
+        this.addRenderableWidget(Button.builder(
+            Component.translatable("gui.biocomputer_maid_bridge.phone.ai_timeout_btn", aiDraftTimeout),
+            b -> {
+                int[] opts = { 15, 30, 45, 60, 90 };
+                int next = opts[0];
+                for (int i = 0; i < opts.length; i++) {
+                    if (opts[i] == aiDraftTimeout) {
+                        next = opts[(i + 1) % opts.length];
+                        break;
+                    }
                 }
+                aiDraftTimeout = next;
+                rebuildControls();
             }
-            aiDraftTimeout = next;
-            rebuildControls();
-        }).bounds(px, row4Y, halfW, 18).build());
+        ).bounds(px, row4Y, halfW, 18).build());
 
-        this.addRenderableWidget(Button.builder(Component.literal("自动修复：" + aiDraftRepairs + " 轮"), b -> {
-            aiDraftRepairs = (aiDraftRepairs + 1) % 4;
-            rebuildControls();
-        }).bounds(px + halfW + 6, row4Y, pw - halfW - 6, 18).build());
+        this.addRenderableWidget(Button.builder(
+            Component.translatable("gui.biocomputer_maid_bridge.phone.ai_repairs_btn", aiDraftRepairs),
+            b -> {
+                aiDraftRepairs = (aiDraftRepairs + 1) % 4;
+                rebuildControls();
+            }
+        ).bounds(px + halfW + 6, row4Y, pw - halfW - 6, 18).build());
 
         // 5. 测试连通 + 保存设置（未展开明文且输入框留空时自动沿用已保存密钥）
         int row5Y = py + 134;
-        this.addRenderableWidget(Button.builder(Component.literal("测试连通"), b -> {
-            String effectiveKey = (!this.aiKeyRevealed && aiApiKeyInput.getValue().isBlank())
-                ? AiClientConfig.getApiKey()
-                : aiApiKeyInput.getValue();
-            AiAssistantClient.testConnection(
-                aiBaseUrlInput.getValue(),
-                effectiveKey,
-                aiModelInput.getValue(),
-                aiDraftTimeout
-            );
-        }).bounds(px, row5Y, halfW, 20).build());
+        this.addRenderableWidget(Button.builder(
+            Component.translatable("gui.biocomputer_maid_bridge.phone.ai_test_btn"),
+            b -> {
+                String effectiveKey = (!this.aiKeyRevealed && aiApiKeyInput.getValue().isBlank())
+                    ? AiClientConfig.getApiKey()
+                    : aiApiKeyInput.getValue();
+                AiAssistantClient.testConnection(
+                    aiBaseUrlInput.getValue(),
+                    effectiveKey,
+                    aiModelInput.getValue(),
+                    aiDraftTimeout
+                );
+            }
+        ).bounds(px, row5Y, halfW, 20).build());
 
-        this.addRenderableWidget(Button.builder(Component.literal("§a保存设置"), b -> {
-            String effectiveKey = (!this.aiKeyRevealed && aiApiKeyInput.getValue().isBlank())
-                ? AiClientConfig.getApiKey()
-                : aiApiKeyInput.getValue();
-            AiClientConfig.saveSettings(
-                aiBaseUrlInput.getValue(),
-                effectiveKey,
-                aiModelInput.getValue(),
-                aiDraftTimeout,
-                aiDraftRepairs
-            );
-            this.aiSettingsFeedback = "§a✓ 设置已保存（API Key 仅存本机用户私有目录，导出整合包不泄露）";
-        }).bounds(px + halfW + 6, row5Y, pw - halfW - 6, 20).build());
+        this.addRenderableWidget(Button.builder(
+            Component.translatable("gui.biocomputer_maid_bridge.phone.ai_save_btn"),
+            b -> {
+                String effectiveKey = (!this.aiKeyRevealed && aiApiKeyInput.getValue().isBlank())
+                    ? AiClientConfig.getApiKey()
+                    : aiApiKeyInput.getValue();
+                AiClientConfig.saveSettings(
+                    aiBaseUrlInput.getValue(),
+                    effectiveKey,
+                    aiModelInput.getValue(),
+                    aiDraftTimeout,
+                    aiDraftRepairs
+                );
+                this.aiSettingsFeedback = tr("gui.biocomputer_maid_bridge.phone.ai_settings_saved");
+            }
+        ).bounds(px + halfW + 6, row5Y, pw - halfW - 6, 20).build());
     }
 
     private void sendAiPrompt(String rawPrompt) {
@@ -1480,14 +1699,15 @@ public class ProgravityPhoneScreen extends AbstractContainerScreen<ProgravityPho
             int sx = Math.abs(selPosB.getX() - selPosA.getX()) + 1;
             int sy = Math.abs(selPosB.getY() - selPosA.getY()) + 1;
             int sz = Math.abs(selPosB.getZ() - selPosA.getZ()) + 1;
-            attachParts.add("已框选区域 " + sx + "×" + sy + "×" + sz);
+            attachParts.add(tr("gui.biocomputer_maid_bridge.phone.ai_attach_sel", sx, sy, sz));
         }
         if (!attachedSchematic.isEmpty()) {
-            attachParts.add("附带蓝图:" + attachedSchematic.getHoverName().getString());
+            attachParts.add(tr("gui.biocomputer_maid_bridge.phone.ai_attach_schematic", attachedSchematic.getHoverName().getString()));
         }
         if (!attachedItem.isEmpty()) {
             ResourceLocation id = BuiltInRegistries.ITEM.getKey(attachedItem.getItem());
-            attachParts.add("附带物品:" + attachedItem.getHoverName().getString() + (id != null ? "(" + id + ")" : ""));
+            attachParts.add(tr("gui.biocomputer_maid_bridge.phone.ai_attach_item",
+                attachedItem.getHoverName().getString() + (id != null ? "(" + id + ")" : "")));
         }
         if (this.aiRevisionBase != null && c.contactKey().equals(this.aiRevisionBase.contactKey())) {
             AiAssistantClient.submitRevisionPrompt(
@@ -1520,7 +1740,7 @@ public class ProgravityPhoneScreen extends AbstractContainerScreen<ProgravityPho
         if (progJson.length() > 65536
             || progJson.getBytes(java.nio.charset.StandardCharsets.UTF_8).length > 65536) {
             AiAssistantClient.onApplyResult(
-                key, false, "生成的程序体积超过 64KB 协议上限，请精简需求或点击「修改」缩短程序后再写入。",
+                key, false, Component.translatable("gui.biocomputer_maid_bridge.phone.err_program_too_large"),
                 AiAssistantClient.hasBackup(key), false
             );
             return;
@@ -1568,12 +1788,12 @@ public class ProgravityPhoneScreen extends AbstractContainerScreen<ProgravityPho
     }
 
     private String getClipboardButtonLabel() {
-        if (clipboardOpen) return "返回聊天";
+        if (clipboardOpen) return tr("gui.biocomputer_maid_bridge.phone.back_to_chat");
         int totalKinds = buildMergedOrderEntries().size();
         if (totalKinds > 0) {
-            return "补给单(" + totalKinds + "种)";
+            return tr("gui.biocomputer_maid_bridge.phone.clip_btn_count", totalKinds);
         }
-        return "补给单/套组";
+        return tr("gui.biocomputer_maid_bridge.phone.clip_btn_default");
     }
 
     private void rebuildQuickWishBar(int startX, int y, int totalW, boolean enabled) {
@@ -1623,7 +1843,7 @@ public class ProgravityPhoneScreen extends AbstractContainerScreen<ProgravityPho
             int sz = Math.abs(selPosB.getZ() - selPosA.getZ()) + 1;
             return Component.literal("§b" + sx + "×" + sy + "×" + sz);
         }
-        return Component.literal("§7脚下坐标");
+        return Component.translatable("gui.biocomputer_maid_bridge.phone.pos_at_feet");
     }
 
     // ==================== 套组编辑 & 购物车组合逻辑 ====================
@@ -1670,7 +1890,7 @@ public class ProgravityPhoneScreen extends AbstractContainerScreen<ProgravityPho
         this.rightListScroll = 0;
         rebuildControls();
         if (this.kitNameInput != null) {
-            this.kitNameInput.setValue("自定义套组 #" + (supplyKits.size() + 1));
+            this.kitNameInput.setValue(tr("gui.biocomputer_maid_bridge.phone.default_custom_kit", supplyKits.size() + 1));
             this.kitNameInput.setFocused(true);
         }
     }
@@ -1691,7 +1911,7 @@ public class ProgravityPhoneScreen extends AbstractContainerScreen<ProgravityPho
         }
         rebuildControls();
         if (this.kitNameInput != null) {
-            this.kitNameInput.setValue(kit.name());
+            this.kitNameInput.setValue(SupplyKitData.displayNameString(kit));
         }
     }
 
@@ -1707,7 +1927,7 @@ public class ProgravityPhoneScreen extends AbstractContainerScreen<ProgravityPho
         this.rightListScroll = 0;
         rebuildControls();
         if (this.kitNameInput != null) {
-            this.kitNameInput.setValue("组合套组 #" + (supplyKits.size() + 1));
+            this.kitNameInput.setValue(tr("gui.biocomputer_maid_bridge.phone.default_combo_kit", supplyKits.size() + 1));
             this.kitNameInput.setFocused(true);
         }
     }
@@ -1715,7 +1935,13 @@ public class ProgravityPhoneScreen extends AbstractContainerScreen<ProgravityPho
     private void commitEditingKit() {
         if (Minecraft.getInstance().level == null) return;
         String name = this.kitNameInput != null ? this.kitNameInput.getValue().trim() : "";
-        if (name.isBlank()) name = "未命名套组";
+        if (name.isBlank()) name = tr("gui.biocomputer_maid_bridge.phone.unnamed_kit");
+        SupplyKitData.SupplyKit existing = findKitById(editingKitId);
+        if (existing != null && SupplyKitData.usesDefaultToken(existing)
+            && name.equals(SupplyKitData.displayNameString(existing).trim())) {
+            String canonicalToken = SupplyKitData.defaultTokenForId(existing.id());
+            name = canonicalToken != null ? canonicalToken : existing.name();
+        }
         HolderLookup.Provider reg = Minecraft.getInstance().level.registryAccess();
         List<SupplyKitData.KitItemEntry> entries = new ArrayList<>();
         for (CartItemRow row : editingKitItems) {
@@ -1727,7 +1953,7 @@ public class ProgravityPhoneScreen extends AbstractContainerScreen<ProgravityPho
         SupplyKitData.SupplyKit kit = new SupplyKitData.SupplyKit(editingKitId, name, entries);
         CompoundTag kitTag = kit.toTag();
         if (!PhoneSyncPayloads.isNbtWithinByteLimit(kitTag, PhoneSyncPayloads.MAX_KIT_TAG_NBT_BYTES)) {
-            notifyClientNbtTooLarge("该补给套组附加数据超过 64KB 上限，请减少重型 NBT 物品后再保存！");
+            notifyClientNbtTooLarge(tr("gui.biocomputer_maid_bridge.phone.err_kit_nbt_too_large"));
             return;
         }
         PacketDistributor.sendToServer(new PhoneSyncPayloads.SupplyKitActionPayload(
@@ -1828,7 +2054,7 @@ public class ProgravityPhoneScreen extends AbstractContainerScreen<ProgravityPho
 
         if (!PhoneSyncPayloads.isNbtWithinByteLimit(itemStackTag, PhoneSyncPayloads.MAX_SINGLE_STACK_NBT_BYTES)
             || !PhoneSyncPayloads.isNbtWithinByteLimit(extraItemListTag, PhoneSyncPayloads.MAX_ITEM_LIST_NBT_BYTES)) {
-            notifyClientNbtTooLarge("所选物品或补给单附加数据过大（超协议上限），请精简重型 NBT 物品后重试！");
+            notifyClientNbtTooLarge(tr("gui.biocomputer_maid_bridge.phone.err_item_nbt_too_large"));
             return;
         }
 
@@ -1863,15 +2089,17 @@ public class ProgravityPhoneScreen extends AbstractContainerScreen<ProgravityPho
         List<String> tags = new ArrayList<>();
         for (CartKitRow kr : PERSISTENT_CART_KITS) {
             SupplyKitData.SupplyKit k = findKitById(kr.kitId);
-            if (k != null) tags.add(k.name() + "×" + kr.copies);
+            if (k != null) tags.add(SupplyKitData.displayNameString(k) + "×" + kr.copies);
         }
         if (!PERSISTENT_CART_ITEMS.isEmpty() || !attachedItem.isEmpty()) {
             int singleCount = PERSISTENT_CART_ITEMS.size() + (attachedItem.isEmpty() ? 0 : 1);
-            tags.add(singleCount + "种单件");
+            tags.add(tr("gui.biocomputer_maid_bridge.phone.cart_single_kinds", singleCount));
         }
-        String head = tags.isEmpty() ? ("补给单 " + kinds + "种") : String.join("+", tags);
+        String head = tags.isEmpty()
+            ? tr("gui.biocomputer_maid_bridge.phone.cart_head_kinds", kinds)
+            : String.join("+", tags);
         if (head.length() > 26) head = head.substring(0, 25) + "…";
-        return "📋 " + head + " (共" + totalPieces + "件)";
+        return tr("gui.biocomputer_maid_bridge.phone.cart_bubble_summary", head, totalPieces);
     }
 
     private int resolveLiveSchematicSlot() {
@@ -1897,10 +2125,13 @@ public class ProgravityPhoneScreen extends AbstractContainerScreen<ProgravityPho
 
     private static String displayName(@Nullable ProgravityPhoneItem.ContactEntry c, @Nullable PhoneClientHandlers.ContactRuntimeView v) {
         if (c == null) return "";
-        if (c.isStation() && v != null && v.stationName() != null && !v.stationName().isBlank()) {
-            return v.stationName();
+        if (c.isStation()) {
+            String raw = (v != null && v.stationName() != null && !v.stationName().isBlank())
+                ? v.stationName()
+                : c.alias();
+            return ProgravityPhoneItem.displayAliasString(ProgravityPhoneItem.ContactKind.STATION, raw);
         }
-        return c.alias();
+        return ProgravityPhoneItem.displayAliasString(ProgravityPhoneItem.ContactKind.BIOCOMPUTER, c.alias());
     }
 
     private String displayName(@Nullable ProgravityPhoneItem.ContactEntry c) {
@@ -1954,8 +2185,12 @@ public class ProgravityPhoneScreen extends AbstractContainerScreen<ProgravityPho
     public void onAiStateChanged(boolean scrollBottom) {
         loadPhoneState();
         boolean aliasTyping = aliasInput != null && aliasInput.active && aliasInput.isFocused();
-        if (!aliasTyping && !this.aiSettingsOpen && !this.aiComposerOpen && !this.clipboardOpen) {
-            rebuildControls();
+        if (!aliasTyping && !this.aiSettingsOpen && !this.clipboardOpen) {
+            if (this.aiComposerOpen) {
+                syncAiComposerRuntimeState();
+            } else {
+                rebuildControls();
+            }
         }
         if (scrollBottom) {
             scrollToBottom();
@@ -1966,17 +2201,21 @@ public class ProgravityPhoneScreen extends AbstractContainerScreen<ProgravityPho
     protected void containerTick() {
         super.containerTick();
         // 双保险：检测 AI 忙碌态或草案就绪态是否在上一帧发生变动，自动刷新操作按钮
-        if (this.aiMode && !this.aiSettingsOpen && !this.aiComposerOpen && !this.clipboardOpen) {
-            ProgravityPhoneItem.ContactEntry cur = getSelectedContact();
-            String curKey = cur != null ? cur.contactKey() : "";
-            AiAssistantClient.AiDraft curDraft = cur != null ? AiAssistantClient.getDraft(curKey) : null;
-            boolean nowBusy = AiAssistantClient.isBusy();
-            boolean nowDraftReady = curDraft != null && curDraft.readyToApply();
-            boolean aliasTyping = aliasInput != null && aliasInput.active && aliasInput.isFocused();
-            if (!aliasTyping && (nowBusy != this.lastRenderedAiBusy
-                || nowDraftReady != this.lastRenderedAiDraftReady
-                || !curKey.equals(this.lastRenderedAiDraftContact))) {
-                rebuildControls();
+        if (this.aiMode && !this.aiSettingsOpen && !this.clipboardOpen) {
+            if (this.aiComposerOpen) {
+                syncAiComposerRuntimeState();
+            } else {
+                ProgravityPhoneItem.ContactEntry cur = getSelectedContact();
+                String curKey = cur != null ? cur.contactKey() : "";
+                AiAssistantClient.AiDraft curDraft = cur != null ? AiAssistantClient.getDraft(curKey) : null;
+                boolean nowBusy = AiAssistantClient.isBusy();
+                boolean nowDraftReady = curDraft != null && curDraft.readyToApply();
+                boolean aliasTyping = aliasInput != null && aliasInput.active && aliasInput.isFocused();
+                if (!aliasTyping && (nowBusy != this.lastRenderedAiBusy
+                    || nowDraftReady != this.lastRenderedAiDraftReady
+                    || !curKey.equals(this.lastRenderedAiDraftContact))) {
+                    rebuildControls();
+                }
             }
         }
         statusPollTicks++;
@@ -2064,29 +2303,35 @@ public class ProgravityPhoneScreen extends AbstractContainerScreen<ProgravityPho
             final int idx = i + contactScroll;
             ProgravityPhoneItem.ContactEntry c = contacts.get(idx);
             int ry = listY + i * rowH;
-            String kindTag = c.isStation() ? "休息站:" : "能工智人:";
-            String suffix = idx == selectedIdx ? " [已选]" : "";
-            Component label = Component.literal("联系人:" + kindTag + displayName(c) + suffix);
+            String kindTag = tr(c.isStation()
+                ? "gui.biocomputer_maid_bridge.phone.widget_kind_station"
+                : "gui.biocomputer_maid_bridge.phone.widget_kind_biocomputer");
+            String suffix = idx == selectedIdx ? tr("gui.biocomputer_maid_bridge.phone.widget_selected_suffix") : "";
+            Component label = Component.translatable("gui.biocomputer_maid_bridge.phone.widget_contact", kindTag, displayName(c), suffix);
             this.addRenderableWidget(new TransparentHitWidget(listX, ry, listW, rowH - 2, label, () -> selectContactRow(idx)));
         }
     }
 
     private void rebuildGhostSlotHitWidgets(int x, int y, boolean enabled) {
         if (ModCompat.isCreateLoaded()) {
-            String schName = attachedSchematic.isEmpty() ? "空" : attachedSchematic.getHoverName().getString();
+            String schName = attachedSchematic.isEmpty()
+                ? tr("gui.biocomputer_maid_bridge.filter_slot_empty")
+                : attachedSchematic.getHoverName().getString();
             TransparentHitWidget schWidget = new TransparentHitWidget(
                 x + SCHEMATIC_SLOT_X, y + SCHEMATIC_SLOT_Y, 18, 18,
-                Component.literal("蓝图槽:" + schName),
+                Component.translatable("gui.biocomputer_maid_bridge.phone.widget_schematic_slot", schName),
                 this::handleSchematicSlotLeftClick
             );
             schWidget.active = enabled;
             this.addRenderableWidget(schWidget);
         }
 
-        String itemName = attachedItem.isEmpty() ? "空" : attachedItem.getHoverName().getString();
+        String itemName = attachedItem.isEmpty()
+            ? tr("gui.biocomputer_maid_bridge.filter_slot_empty")
+            : attachedItem.getHoverName().getString();
         TransparentHitWidget itemWidget = new TransparentHitWidget(
             x + ITEM_SLOT_X, y + ITEM_SLOT_Y, 18, 18,
-            Component.literal("物品槽:" + itemName),
+            Component.translatable("gui.biocomputer_maid_bridge.phone.widget_item_slot", itemName),
             this::handleItemSlotLeftClick
         );
         itemWidget.active = enabled;
@@ -2139,9 +2384,10 @@ public class ProgravityPhoneScreen extends AbstractContainerScreen<ProgravityPho
             int bxAdd = bxEdit - 17;
 
             int bodyW = Math.max(16, bxAdd - lx);
+            Component kitDisplayName = SupplyKitData.displayNameComponent(kit);
             this.addRenderableWidget(new TransparentHitWidget(
                 lx, ry, bodyW, leftRowH - 2,
-                Component.literal("套组:" + kit.name()),
+                Component.translatable("gui.biocomputer_maid_bridge.phone.widget_kit", kitDisplayName),
                 () -> {
                     addKitCopyToCart(kit.id());
                     if (editingKitMode) editingKitMode = false;
@@ -2150,7 +2396,7 @@ public class ProgravityPhoneScreen extends AbstractContainerScreen<ProgravityPho
             ));
             this.addRenderableWidget(new TransparentHitWidget(
                 bxAdd, ry + 5, 15, 15,
-                Component.literal("加套组:" + kit.name()),
+                Component.translatable("gui.biocomputer_maid_bridge.phone.widget_kit_add", kitDisplayName),
                 () -> {
                     addKitCopyToCart(kit.id());
                     if (editingKitMode) editingKitMode = false;
@@ -2159,12 +2405,12 @@ public class ProgravityPhoneScreen extends AbstractContainerScreen<ProgravityPho
             ));
             this.addRenderableWidget(new TransparentHitWidget(
                 bxEdit, ry + 5, 15, 15,
-                Component.literal("编辑套组:" + kit.name()),
+                Component.translatable("gui.biocomputer_maid_bridge.phone.widget_kit_edit", kitDisplayName),
                 () -> startEditExistingKit(kit)
             ));
             this.addRenderableWidget(new TransparentHitWidget(
                 bxDel, ry + 5, 14, 15,
-                Component.literal("删除套组:" + kit.name()),
+                Component.translatable("gui.biocomputer_maid_bridge.phone.widget_kit_delete", kitDisplayName),
                 () -> {
                     PacketDistributor.sendToServer(new PhoneSyncPayloads.SupplyKitActionPayload(
                         PhoneSyncPayloads.KitAction.DELETE_KIT, kit.id(), new CompoundTag()
@@ -2202,7 +2448,7 @@ public class ProgravityPhoneScreen extends AbstractContainerScreen<ProgravityPho
                 String name = row.stack.getHoverName().getString();
                 this.addRenderableWidget(new TransparentHitWidget(
                     bxMinus, ry + 3, 14, 15,
-                    Component.literal("减少:" + name),
+                    Component.translatable("gui.biocomputer_maid_bridge.phone.widget_dec", name),
                     () -> {
                         if (idx < editingKitItems.size()) {
                             int step = Screen.hasShiftDown() ? 16 : 1;
@@ -2213,7 +2459,7 @@ public class ProgravityPhoneScreen extends AbstractContainerScreen<ProgravityPho
                 ));
                 this.addRenderableWidget(new TransparentHitWidget(
                     bxPlus, ry + 3, 14, 15,
-                    Component.literal("增加:" + name),
+                    Component.translatable("gui.biocomputer_maid_bridge.phone.widget_inc", name),
                     () -> {
                         if (idx < editingKitItems.size()) {
                             int step = Screen.hasShiftDown() ? 16 : 1;
@@ -2224,7 +2470,7 @@ public class ProgravityPhoneScreen extends AbstractContainerScreen<ProgravityPho
                 ));
                 this.addRenderableWidget(new TransparentHitWidget(
                     bxDel, ry + 3, 14, 15,
-                    Component.literal("移除:" + name),
+                    Component.translatable("gui.biocomputer_maid_bridge.phone.widget_remove", name),
                     () -> {
                         if (idx < editingKitItems.size()) {
                             editingKitItems.remove(idx);
@@ -2237,10 +2483,10 @@ public class ProgravityPhoneScreen extends AbstractContainerScreen<ProgravityPho
                 if (idx < kitCount) {
                     CartKitRow kr = PERSISTENT_CART_KITS.get(idx);
                     SupplyKitData.SupplyKit kit = findKitById(kr.kitId);
-                    String name = kit != null ? kit.name() : kr.kitId;
+                    String name = kit != null ? SupplyKitData.displayNameString(kit) : kr.kitId;
                     this.addRenderableWidget(new TransparentHitWidget(
                         bxMinus, ry + 3, 14, 15,
-                        Component.literal("减少:" + name),
+                        Component.translatable("gui.biocomputer_maid_bridge.phone.widget_dec", name),
                         () -> {
                             if (idx < PERSISTENT_CART_KITS.size()) {
                                 CartKitRow cur = PERSISTENT_CART_KITS.get(idx);
@@ -2252,7 +2498,7 @@ public class ProgravityPhoneScreen extends AbstractContainerScreen<ProgravityPho
                     ));
                     this.addRenderableWidget(new TransparentHitWidget(
                         bxPlus, ry + 3, 14, 15,
-                        Component.literal("增加:" + name),
+                        Component.translatable("gui.biocomputer_maid_bridge.phone.widget_inc", name),
                         () -> {
                             if (idx < PERSISTENT_CART_KITS.size()) {
                                 PERSISTENT_CART_KITS.get(idx).copies = Math.min(16, PERSISTENT_CART_KITS.get(idx).copies + 1);
@@ -2262,7 +2508,7 @@ public class ProgravityPhoneScreen extends AbstractContainerScreen<ProgravityPho
                     ));
                     this.addRenderableWidget(new TransparentHitWidget(
                         bxDel, ry + 3, 14, 15,
-                        Component.literal("移除:" + name),
+                        Component.translatable("gui.biocomputer_maid_bridge.phone.widget_remove", name),
                         () -> {
                             if (idx < PERSISTENT_CART_KITS.size()) {
                                 PERSISTENT_CART_KITS.remove(idx);
@@ -2276,7 +2522,7 @@ public class ProgravityPhoneScreen extends AbstractContainerScreen<ProgravityPho
                     String name = ir.stack.getHoverName().getString();
                     this.addRenderableWidget(new TransparentHitWidget(
                         bxMinus, ry + 3, 14, 15,
-                        Component.literal("减少:" + name),
+                        Component.translatable("gui.biocomputer_maid_bridge.phone.widget_dec", name),
                         () -> {
                             if (itemIdx < PERSISTENT_CART_ITEMS.size()) {
                                 int step = Screen.hasShiftDown() ? 16 : 1;
@@ -2287,7 +2533,7 @@ public class ProgravityPhoneScreen extends AbstractContainerScreen<ProgravityPho
                     ));
                     this.addRenderableWidget(new TransparentHitWidget(
                         bxPlus, ry + 3, 14, 15,
-                        Component.literal("增加:" + name),
+                        Component.translatable("gui.biocomputer_maid_bridge.phone.widget_inc", name),
                         () -> {
                             if (itemIdx < PERSISTENT_CART_ITEMS.size()) {
                                 int step = Screen.hasShiftDown() ? 16 : 1;
@@ -2298,7 +2544,7 @@ public class ProgravityPhoneScreen extends AbstractContainerScreen<ProgravityPho
                     ));
                     this.addRenderableWidget(new TransparentHitWidget(
                         bxDel, ry + 3, 14, 15,
-                        Component.literal("移除:" + name),
+                        Component.translatable("gui.biocomputer_maid_bridge.phone.widget_remove", name),
                         () -> {
                             if (itemIdx < PERSISTENT_CART_ITEMS.size()) {
                                 PERSISTENT_CART_ITEMS.remove(itemIdx);
@@ -2330,7 +2576,7 @@ public class ProgravityPhoneScreen extends AbstractContainerScreen<ProgravityPho
         if (this.aiComposerOpen && this.aiPromptBox != null && this.aiPromptBox.isFocused()) {
             // Ctrl + Enter 在多行编辑页直接发送提示词
             if (Screen.hasControlDown() && (keyCode == 257 || keyCode == 335)) {
-                if (!isSelectedComputerOffline() && !AiAssistantClient.isBusy()) {
+                if (canSendAiComposerPrompt()) {
                     sendAiPrompt(this.aiPromptBox.getValue());
                 }
                 return true;
@@ -2434,13 +2680,13 @@ public class ProgravityPhoneScreen extends AbstractContainerScreen<ProgravityPho
         // 0. AI 聊天区弹出「撤回并编辑」浮窗优先响应左键点击
         if (this.aiMode && !this.clipboardOpen && !this.aiComposerOpen && !this.aiSettingsOpen && !this.aiHelpOpen
             && this.recallPopupLocalIdx >= 0) {
-            if (button == 0 && isInRect(mouseX, mouseY, recallPopupX, recallPopupY, RECALL_POPUP_W, RECALL_POPUP_H)) {
+            if (button == 0 && isInRect(mouseX, mouseY, recallPopupX, recallPopupY, recallPopupW, RECALL_POPUP_H)) {
                 String recalled = AiAssistantClient.recallPlayerMessage(recallPopupContactKey, recallPopupLocalIdx, recallPopupExpectedText);
                 this.recallPopupLocalIdx = -1;
                 this.recallPopupExpectedText = "";
                 if (recalled != null) {
                     this.aiRevisionBase = null;
-                    this.aiPromptDraft = recalled.startsWith("【修改建议】") ? recalled.substring("【修改建议】".length()) : recalled;
+                    this.aiPromptDraft = stripRevisionPrefix(recalled);
                     this.aiComposerOpen = true;
                     this.aiSettingsOpen = false;
                     this.clipboardOpen = false;
@@ -2465,7 +2711,8 @@ public class ProgravityPhoneScreen extends AbstractContainerScreen<ProgravityPho
                         this.recallPopupLocalIdx = hit.localIndex();
                         this.recallPopupContactKey = cur.contactKey();
                         this.recallPopupExpectedText = hit.expectedText();
-                        int popX = Math.max(x + CHAT_X + 6, Math.min((int) mouseX - RECALL_POPUP_W / 2, x + CHAT_X + CHAT_W - RECALL_POPUP_W - 6));
+                        this.recallPopupW = getRecallPopupWidth();
+                        int popX = Math.max(x + CHAT_X + 6, Math.min((int) mouseX - this.recallPopupW / 2, x + CHAT_X + CHAT_W - this.recallPopupW - 6));
                         int maxPopY = (this.lastChatVpBottom > y + CHAT_Y + 24 ? this.lastChatVpBottom : (y + CHAT_Y + CHAT_H - 4)) - RECALL_POPUP_H - 2;
                         int preferredY = hit.y() + hit.h() + 2;
                         if (preferredY > maxPopY) {
@@ -2679,7 +2926,7 @@ public class ProgravityPhoneScreen extends AbstractContainerScreen<ProgravityPho
 
         // 5. 右下右：36 格真实玩家物品栏
         BrassUiHelper.drawPalette(gg, x + INV_BOX_X, y + INV_BOX_Y, INV_BOX_W, INV_BOX_H);
-        gg.drawString(this.font, "物品栏", x + INV_BOX_X + 6, y + INV_BOX_Y + 5, 0xFFFFDF8E, false);
+        gg.drawString(this.font, Component.translatable("gui.biocomputer_maid_bridge.phone.inv_title"), x + INV_BOX_X + 6, y + INV_BOX_Y + 5, 0xFFFFDF8E, false);
         for (Slot s : this.menu.slots) {
             int sx = x + s.x - 1;
             int sy = y + s.y - 1;
@@ -2714,12 +2961,14 @@ public class ProgravityPhoneScreen extends AbstractContainerScreen<ProgravityPho
         // 渲染 AI 玩家消息气泡点击后弹出的「撤回并编辑」操作菜单（置于聊天区上层）
         if (this.aiMode && !this.clipboardOpen && !this.aiComposerOpen && !this.aiSettingsOpen && !this.aiHelpOpen
             && this.recallPopupLocalIdx >= 0) {
-            boolean popHover = isInRect(mouseX, mouseY, recallPopupX, recallPopupY, RECALL_POPUP_W, RECALL_POPUP_H);
+            int popW = Math.max(this.recallPopupW, getRecallPopupWidth());
+            this.recallPopupW = popW;
+            boolean popHover = isInRect(mouseX, mouseY, recallPopupX, recallPopupY, popW, RECALL_POPUP_H);
             gg.pose().pushPose();
             gg.pose().translate(0.0F, 0.0F, 240.0F);
-            gg.fill(recallPopupX, recallPopupY, recallPopupX + RECALL_POPUP_W, recallPopupY + RECALL_POPUP_H, popHover ? 0xF02B3A4E : 0xF01C2330);
-            gg.renderOutline(recallPopupX, recallPopupY, RECALL_POPUP_W, RECALL_POPUP_H, popHover ? 0xFFFFFFFF : 0xFF6AD4FF);
-            gg.drawCenteredString(this.font, "↺ 撤回并编辑", recallPopupX + RECALL_POPUP_W / 2, recallPopupY + 5, 0xFFF5F7FB);
+            gg.fill(recallPopupX, recallPopupY, recallPopupX + popW, recallPopupY + RECALL_POPUP_H, popHover ? 0xF02B3A4E : 0xF01C2330);
+            gg.renderOutline(recallPopupX, recallPopupY, popW, RECALL_POPUP_H, popHover ? 0xFFFFFFFF : 0xFF6AD4FF);
+            gg.drawCenteredString(this.font, Component.translatable("gui.biocomputer_maid_bridge.phone.ai_recall_edit"), recallPopupX + popW / 2, recallPopupY + 5, 0xFFF5F7FB);
             gg.pose().popPose();
         }
 
@@ -2760,22 +3009,24 @@ public class ProgravityPhoneScreen extends AbstractContainerScreen<ProgravityPho
         String sub;
         String contactDisplayName = displayName(c, view);
         if (c.isStation()) {
-            title = contactDisplayName + " 区块未加载";
-            sub = "请靠近该女仆休息站或加载其所在区块后再操作";
+            title = tr("gui.biocomputer_maid_bridge.phone.offline_station_title", contactDisplayName);
+            sub = tr("gui.biocomputer_maid_bridge.phone.offline_station_sub");
         } else {
-            title = contactDisplayName + " 关机中";
+            title = tr("gui.biocomputer_maid_bridge.phone.offline_biocomputer_title", contactDisplayName);
             if (isErr) {
-                String detail = view.errorDetail();
+                String detail = view.resolvedErrorDetail();
                 sub = (detail == null || detail.isBlank())
-                    ? "程序运行出错已停机，请检查后重新开机"
-                    : ("出错停机：" + detail + "，请检查后重新开机");
+                    ? tr("gui.biocomputer_maid_bridge.phone.offline_error_sub")
+                    : tr("gui.biocomputer_maid_bridge.phone.offline_error_detail_sub", detail);
             } else {
-                sub = "请前往开启，或点右上角「AI模式已关」开启 AI 远程编程并启动";
+                sub = tr("gui.biocomputer_maid_bridge.phone.offline_biocomputer_sub", tr("gui.biocomputer_maid_bridge.ai_mode_off"));
             }
         }
 
-        int cardW = Math.min(ow - 24, Math.max(196, Math.max(this.font.width(title), this.font.width(sub)) + 28));
-        int cardH = 44;
+        int maxCardW = ow - 20;
+        int cardW = Math.min(maxCardW, Math.max(204, Math.max(this.font.width(title), this.font.width(sub)) + 28));
+        List<FormattedCharSequence> subLines = this.font.split(Component.literal(sub), cardW - 18);
+        int cardH = 26 + Math.max(1, subLines.size()) * 10 + 8;
         int cx = ox + (ow - cardW) / 2;
         int cy = oy + (oh - cardH) / 2;
 
@@ -2787,8 +3038,12 @@ public class ProgravityPhoneScreen extends AbstractContainerScreen<ProgravityPho
 
         gg.fill(cx, cy, cx + cardW, cy + cardH, 0xF21B1713);
         gg.renderOutline(cx, cy, cardW, cardH, isErr ? 0xFFE65C5C : 0xFFD4A64A);
-        gg.drawCenteredString(this.font, title, cx + cardW / 2, cy + 10, isErr ? 0xFFFF8A8A : 0xFFFFDF8E);
-        gg.drawCenteredString(this.font, sub, cx + cardW / 2, cy + 25, 0xFFB8B0A0);
+        gg.drawCenteredString(this.font, this.font.plainSubstrByWidth(title, cardW - 16), cx + cardW / 2, cy + 10, isErr ? 0xFFFF8A8A : 0xFFFFDF8E);
+        int sy = cy + 25;
+        for (FormattedCharSequence line : subLines) {
+            gg.drawCenteredString(this.font, line, cx + cardW / 2, sy, 0xFFB8B0A0);
+            sy += 10;
+        }
         gg.pose().popPose();
     }
 
@@ -2812,7 +3067,7 @@ public class ProgravityPhoneScreen extends AbstractContainerScreen<ProgravityPho
 
         // 左纸页：我的套组库
         drawPaperSheet(gg, x + CLIP_LEFT_X, y + CLIP_LEFT_Y, CLIP_LEFT_W, CLIP_LEFT_H);
-        gg.drawString(this.font, "我的套组库", x + CLIP_LEFT_X + 7, y + CLIP_LEFT_Y + 8, 0xFF4A2E16, false);
+        gg.drawString(this.font, this.font.plainSubstrByWidth(tr("gui.biocomputer_maid_bridge.phone.clip_kit_lib_title"), CLIP_LEFT_W - 52), x + CLIP_LEFT_X + 7, y + CLIP_LEFT_Y + 8, 0xFF4A2E16, false);
 
         int lx = x + CLIP_LEFT_X + 5;
         int ly = y + CLIP_LEFT_Y + 24;
@@ -2826,8 +3081,13 @@ public class ProgravityPhoneScreen extends AbstractContainerScreen<ProgravityPho
         if (kitListScroll > maxKitScroll) kitListScroll = maxKitScroll;
 
         if (supplyKits.isEmpty()) {
-            gg.drawString(this.font, "暂无套组，点右上+新建", lx + 2, ly + 8, 0xFF8C7355, false);
+            int ey = ly + 8;
+            for (FormattedCharSequence line : this.font.split(Component.translatable("gui.biocomputer_maid_bridge.phone.clip_kit_lib_empty"), lw - 4)) {
+                gg.drawString(this.font, line, lx + 2, ey, 0xFF8C7355, false);
+                ey += 11;
+            }
         } else {
+            String editBtnText = tr("gui.biocomputer_maid_bridge.phone.clip_mini_edit");
             for (int i = 0; i < visibleKits && (i + kitListScroll) < supplyKits.size(); i++) {
                 SupplyKitData.SupplyKit kit = supplyKits.get(i + kitListScroll);
                 int ry = ly + i * rowH;
@@ -2845,12 +3105,16 @@ public class ProgravityPhoneScreen extends AbstractContainerScreen<ProgravityPho
                 int bxAdd = bxEdit - 17;
                 int nameMaxW = bxAdd - (lx + 21);
 
-                String kName = this.font.plainSubstrByWidth(kit.name(), Math.max(20, nameMaxW));
+                String kName = this.font.plainSubstrByWidth(SupplyKitData.displayNameString(kit), Math.max(20, nameMaxW));
                 gg.drawString(this.font, kName, lx + 20, ry + 3, 0xFF3A2512, false);
-                gg.drawString(this.font, kit.items().size() + "种物品", lx + 20, ry + 13, 0xFF7D6344, false);
+                String kindSub = this.font.plainSubstrByWidth(
+                    tr("gui.biocomputer_maid_bridge.phone.clip_kit_item_count", kit.items().size()),
+                    Math.max(20, nameMaxW)
+                );
+                gg.drawString(this.font, kindSub, lx + 20, ry + 13, 0xFF7D6344, false);
 
                 drawMiniPaperBtn(gg, bxAdd, ry + 5, 15, 15, "+", 0xFF2D7D5B, mouseX, mouseY);
-                drawMiniPaperBtn(gg, bxEdit, ry + 5, 15, 15, "编", 0xFF476A8A, mouseX, mouseY);
+                drawMiniPaperBtn(gg, bxEdit, ry + 5, 15, 15, editBtnText, 0xFF476A8A, mouseX, mouseY);
                 drawMiniPaperBtn(gg, bxDel, ry + 5, 14, 15, "×", 0xFFA63E3E, mouseX, mouseY);
             }
             if (leftHasScroll) {
@@ -2869,7 +3133,7 @@ public class ProgravityPhoneScreen extends AbstractContainerScreen<ProgravityPho
         int visibleRows = Math.max(1, listH / itemRowH);
 
         if (!editingKitMode) {
-            gg.drawString(this.font, "本次补给单", rx, y + CLIP_RIGHT_Y + 8, 0xFF4A2E16, false);
+            gg.drawString(this.font, this.font.plainSubstrByWidth(tr("gui.biocomputer_maid_bridge.phone.clip_order_title"), CLIP_RIGHT_W - 122), rx, y + CLIP_RIGHT_Y + 8, 0xFF4A2E16, false);
 
             int totalRows = PERSISTENT_CART_KITS.size() + PERSISTENT_CART_ITEMS.size();
             boolean rightHasScroll = totalRows > visibleRows;
@@ -2878,9 +3142,16 @@ public class ProgravityPhoneScreen extends AbstractContainerScreen<ProgravityPho
             if (rightListScroll > maxRightScroll) rightListScroll = maxRightScroll;
 
             if (totalRows == 0) {
-                gg.drawString(this.font, "左侧点「+」加套组，", rx + 6, listY + 12, 0xFF7C6649, false);
-                gg.drawString(this.font, "或从背包/JEI拖物品加单件！", rx + 6, listY + 24, 0xFF7C6649, false);
-                gg.drawString(this.font, "支持套组+单件/多套组自由组合", rx + 6, listY + 40, 0xFF9A7B52, false);
+                int ty = listY + 10;
+                for (FormattedCharSequence line : this.font.split(Component.translatable("gui.biocomputer_maid_bridge.phone.clip_order_empty_main"), rw - 10)) {
+                    gg.drawString(this.font, line, rx + 5, ty, 0xFF7C6649, false);
+                    ty += 11;
+                }
+                ty += 4;
+                for (FormattedCharSequence line : this.font.split(Component.translatable("gui.biocomputer_maid_bridge.phone.clip_order_empty_sub"), rw - 10)) {
+                    gg.drawString(this.font, line, rx + 5, ty, 0xFF9A7B52, false);
+                    ty += 11;
+                }
             } else {
                 for (int i = 0; i < visibleRows && (i + rightListScroll) < totalRows; i++) {
                     int idx = i + rightListScroll;
@@ -2896,7 +3167,7 @@ public class ProgravityPhoneScreen extends AbstractContainerScreen<ProgravityPho
                         gg.fill(rx, ry, rx + effectiveRw, ry + itemRowH - 2, 0xCCE8D29F);
                         gg.renderOutline(rx, ry, effectiveRw, itemRowH - 2, 0xFFB0843F);
                         gg.renderItem(getClipboardIcon(), rx + 2, ry + 2);
-                        String nm = this.font.plainSubstrByWidth(kit.name(), Math.max(20, bxMinus - (rx + 22)));
+                        String nm = this.font.plainSubstrByWidth(SupplyKitData.displayNameString(kit), Math.max(20, bxMinus - (rx + 22)));
                         gg.drawString(this.font, nm, rx + 20, ry + 6, 0xFF3E2410, false);
 
                         drawMiniPaperBtn(gg, bxMinus, ry + 3, 14, 15, "-", 0xFF6E573B, mouseX, mouseY);
@@ -2913,7 +3184,7 @@ public class ProgravityPhoneScreen extends AbstractContainerScreen<ProgravityPho
                     drawPaperScrollbar(gg, rx + rw - 3, listY, 3, visibleRows * itemRowH - 2, totalRows, visibleRows, rightListScroll);
                 }
             }
-            drawDropHint(gg, rx, dropY, rw, CLIP_DROP_H, "拖入 JEI / 背包物品追加单件\n数量区滚轮调数 · Shift±16", mouseX, mouseY);
+            drawDropHint(gg, rx, dropY, rw, CLIP_DROP_H, tr("gui.biocomputer_maid_bridge.phone.clip_drop_order_hint"), mouseX, mouseY);
         } else {
             // 编辑套组内容
             int totalRows = editingKitItems.size();
@@ -2923,8 +3194,11 @@ public class ProgravityPhoneScreen extends AbstractContainerScreen<ProgravityPho
             if (rightListScroll > maxRightScroll) rightListScroll = maxRightScroll;
 
             if (editingKitItems.isEmpty()) {
-                gg.drawString(this.font, "套组为空！请从右下背包或", rx + 6, listY + 14, 0xFF7C6649, false);
-                gg.drawString(this.font, "右侧 JEI 面板直接拖入物品", rx + 6, listY + 26, 0xFF7C6649, false);
+                int ty = listY + 12;
+                for (FormattedCharSequence line : this.font.split(Component.translatable("gui.biocomputer_maid_bridge.phone.clip_edit_empty"), rw - 10)) {
+                    gg.drawString(this.font, line, rx + 5, ty, 0xFF7C6649, false);
+                    ty += 11;
+                }
             } else {
                 for (int i = 0; i < visibleRows && (i + rightListScroll) < editingKitItems.size(); i++) {
                     CartItemRow ir = editingKitItems.get(i + rightListScroll);
@@ -2938,7 +3212,7 @@ public class ProgravityPhoneScreen extends AbstractContainerScreen<ProgravityPho
                     drawPaperScrollbar(gg, rx + rw - 3, listY, 3, visibleRows * itemRowH - 2, totalRows, visibleRows, rightListScroll);
                 }
             }
-            drawDropHint(gg, rx, dropY, rw, CLIP_DROP_H, "拖入 JEI / 背包物品加入套组\n数量区滚轮调数 · Shift±16", mouseX, mouseY);
+            drawDropHint(gg, rx, dropY, rw, CLIP_DROP_H, tr("gui.biocomputer_maid_bridge.phone.clip_drop_kit_hint"), mouseX, mouseY);
         }
     }
 
@@ -3057,26 +3331,32 @@ public class ProgravityPhoneScreen extends AbstractContainerScreen<ProgravityPho
             return;
         }
 
+        // 悬停右下角物品栏标题区 -> 复用完整物品栏操作提示
+        if (isInRect(mouseX, mouseY, x + INV_BOX_X + 4, y + INV_BOX_Y + 2, INV_BOX_W - 8, 13)) {
+            gg.renderTooltip(this.font, Component.translatable("gui.biocomputer_maid_bridge.phone_player_inv"), mouseX, mouseY);
+            return;
+        }
+
         // 悬停左下角剪贴板按钮 -> 展示当前组合好的完整发货清单预览
         if (clipboardToggleBtn != null && clipboardToggleBtn.isMouseOver(mouseX, mouseY)) {
             List<Component> tips = new ArrayList<>();
-            tips.add(Component.literal("§e◈ Create 剪贴板 · 补给单与套组"));
+            tips.add(Component.translatable("gui.biocomputer_maid_bridge.phone.clip_tip_title"));
             List<CartItemRow> merged = buildMergedOrderEntries();
             if (merged.isEmpty()) {
-                tips.add(Component.literal("§7点击打开套组库，自由组合套组+单件"));
-                tips.add(Component.literal("§8支持从 JEI 直接拖入任意物品"));
+                tips.add(Component.translatable("gui.biocomputer_maid_bridge.phone.clip_tip_empty1"));
+                tips.add(Component.translatable("gui.biocomputer_maid_bridge.phone.clip_tip_empty2"));
             } else {
-                tips.add(Component.literal("§a当前待发清单（共 " + merged.size() + " 种）："));
+                tips.add(Component.translatable("gui.biocomputer_maid_bridge.phone.clip_tip_count", merged.size()));
                 int shown = 0;
                 for (CartItemRow row : merged) {
                     if (shown >= 8) {
-                        tips.add(Component.literal("§7… 等其余 " + (merged.size() - shown) + " 种"));
+                        tips.add(Component.translatable("gui.biocomputer_maid_bridge.phone.clip_tip_more", merged.size() - shown));
                         break;
                     }
                     tips.add(Component.literal("§f • " + row.stack.getHoverName().getString() + " §b×" + row.count));
                     shown++;
                 }
-                tips.add(Component.literal("§8左键：打开编辑  |  右键：一键清空补给单"));
+                tips.add(Component.translatable("gui.biocomputer_maid_bridge.phone.clip_tip_actions"));
             }
             gg.renderComponentTooltip(this.font, tips, mouseX, mouseY);
             return;
@@ -3093,10 +3373,10 @@ public class ProgravityPhoneScreen extends AbstractContainerScreen<ProgravityPho
                 if (idx >= 0 && idx < supplyKits.size()) {
                     SupplyKitData.SupplyKit kit = supplyKits.get(idx);
                     List<Component> tips = new ArrayList<>();
-                    tips.add(Component.literal("§e📋 " + kit.name()));
+                    tips.add(Component.literal("§e📋 ").append(SupplyKitData.displayNameComponent(kit)));
                     HolderLookup.Provider reg = Minecraft.getInstance().level != null ? Minecraft.getInstance().level.registryAccess() : null;
                     if (kit.items().isEmpty()) {
-                        tips.add(Component.literal("§7（空套组，点「编」添加物品）"));
+                        tips.add(Component.translatable("gui.biocomputer_maid_bridge.phone.clip_kit_tip_empty"));
                     } else if (reg != null) {
                         for (SupplyKitData.KitItemEntry e : kit.items()) {
                             ItemStack st = ItemStack.parseOptional(reg, e.stackTag());
@@ -3105,7 +3385,7 @@ public class ProgravityPhoneScreen extends AbstractContainerScreen<ProgravityPho
                             }
                         }
                     }
-                    tips.add(Component.literal("§8点击加入 1 份到右侧补给单"));
+                    tips.add(Component.translatable("gui.biocomputer_maid_bridge.phone.clip_kit_tip_click"));
                     gg.renderComponentTooltip(this.font, tips, mouseX, mouseY);
                 }
             }
@@ -3113,15 +3393,15 @@ public class ProgravityPhoneScreen extends AbstractContainerScreen<ProgravityPho
     }
 
     private void renderAttachmentSlots(GuiGraphics gg, int x, int y, int mouseX, int mouseY) {
-        gg.drawString(this.font, "附件幽灵槽（支持JEI拖拽）", x + ATTACH_X + 6, y + ATTACH_Y + 5, 0xFFFFDF8E, false);
+        gg.drawString(this.font, this.font.plainSubstrByWidth(tr("gui.biocomputer_maid_bridge.phone.attach_title"), ATTACH_W - 12), x + ATTACH_X + 6, y + ATTACH_Y + 5, 0xFFFFDF8E, false);
 
         int nameX = x + SCHEMATIC_SLOT_X + 22;
         int maxSchW = (x + ATTACH_X + ATTACH_W - 6) - nameX;
-        int maxItemW = (x + ATTACH_X + ATTACH_W - 40) - nameX;
+        int maxItemW = (x + ATTACH_X + ATTACH_W - 43) - nameX;
 
         // 蓝图槽（仅安装机械动力时显示）
         if (ModCompat.isCreateLoaded()) {
-            gg.drawString(this.font, "蓝图", x + ATTACH_X + 8, y + SCHEMATIC_SLOT_Y + 5, 0xFFEAD7B7, false);
+            gg.drawString(this.font, this.font.plainSubstrByWidth(tr("gui.biocomputer_maid_bridge.phone.attach_schematic_label"), 26), x + ATTACH_X + 8, y + SCHEMATIC_SLOT_Y + 5, 0xFFEAD7B7, false);
             int sx = x + SCHEMATIC_SLOT_X;
             int sy = y + SCHEMATIC_SLOT_Y;
             gg.fill(sx, sy, sx + 18, sy + 18, 0xCC1E1813);
@@ -3131,14 +3411,14 @@ public class ProgravityPhoneScreen extends AbstractContainerScreen<ProgravityPho
                 String sName = this.font.plainSubstrByWidth(attachedSchematic.getHoverName().getString(), maxSchW);
                 gg.drawString(this.font, sName, nameX, sy + 5, 0xFF9DF0FF, false);
             } else {
-                gg.drawString(this.font, "拖入/Shift点选", nameX, sy + 5, 0xFF8C7E69, false);
+                gg.drawString(this.font, this.font.plainSubstrByWidth(tr("gui.biocomputer_maid_bridge.phone.attach_schematic_empty"), maxSchW), nameX, sy + 5, 0xFF8C7E69, false);
             }
         } else {
-            gg.drawString(this.font, "§7将物品拖入下方槽位或加入补给单", x + ATTACH_X + 8, y + SCHEMATIC_SLOT_Y + 5, 0xFF9E8F78, false);
+            gg.drawString(this.font, this.font.plainSubstrByWidth(tr("gui.biocomputer_maid_bridge.phone.attach_standalone_hint"), ATTACH_W - 14), x + ATTACH_X + 8, y + SCHEMATIC_SLOT_Y + 5, 0xFF9E8F78, false);
         }
 
         // 物品槽
-        gg.drawString(this.font, "物品", x + ATTACH_X + 8, y + ITEM_SLOT_Y + 5, 0xFFEAD7B7, false);
+        gg.drawString(this.font, this.font.plainSubstrByWidth(tr("gui.biocomputer_maid_bridge.phone.attach_item_label"), 26), x + ATTACH_X + 8, y + ITEM_SLOT_Y + 5, 0xFFEAD7B7, false);
         int ix = x + ITEM_SLOT_X;
         int iy = y + ITEM_SLOT_Y;
         gg.fill(ix, iy, ix + 18, iy + 18, 0xCC1E1813);
@@ -3148,14 +3428,14 @@ public class ProgravityPhoneScreen extends AbstractContainerScreen<ProgravityPho
             String iName = this.font.plainSubstrByWidth(attachedItem.getHoverName().getString(), Math.max(24, maxItemW));
             gg.drawString(this.font, iName, nameX, iy + 5, 0xFFFFE599, false);
         } else {
-            gg.drawString(this.font, "JEI/背包拖入", nameX, iy + 5, 0xFF8C7E69, false);
+            gg.drawString(this.font, this.font.plainSubstrByWidth(tr("gui.biocomputer_maid_bridge.phone.attach_item_empty"), Math.max(24, maxItemW)), nameX, iy + 5, 0xFF8C7E69, false);
         }
 
         // 第三行小字提示：展示当前已组合的补给单概况
         int totalMerged = buildMergedCartOnlyEntries().size();
         String hintLine = totalMerged > 0
-            ? "§a已备补给单：" + PERSISTENT_CART_KITS.size() + "套+" + PERSISTENT_CART_ITEMS.size() + "单（右键清空）"
-            : "§7提示：可从右侧套组自由组合补给单";
+            ? tr("gui.biocomputer_maid_bridge.phone.attach_order_ready", PERSISTENT_CART_KITS.size(), PERSISTENT_CART_ITEMS.size())
+            : tr("gui.biocomputer_maid_bridge.phone.attach_order_hint");
         gg.drawString(this.font, this.font.plainSubstrByWidth(hintLine, ATTACH_W - 12), x + ATTACH_X + 6, y + ATTACH_Y + 62, 0xFFB5A68E, false);
     }
 
@@ -3214,10 +3494,18 @@ public class ProgravityPhoneScreen extends AbstractContainerScreen<ProgravityPho
             }
             gg.drawString(this.font, alias, listX + 13, ry + 5, selected ? 0xFFFFF4DC : (c.isStation() ? 0xFFD2F5E5 : 0xFFE3D3B8), false);
 
-            String subText = c.isStation() && view.online()
-                ? ("待命 " + view.idleMaids() + "/" + view.totalMaids()
-                    + (view.combatSupportActiveCount() > 0 ? (" · ⚔" + view.combatSupportActiveCount()) : (view.hasWarpUpgrade() ? " · ⚡跃迁" : " · " + view.workspaceBoxes().size() + "工作区")))
-                : c.coordText();
+            String subText;
+            if (c.isStation() && view.online()) {
+                if (view.combatSupportActiveCount() > 0) {
+                    subText = tr("gui.biocomputer_maid_bridge.phone.contact_sub_support", view.idleMaids(), view.totalMaids(), view.combatSupportActiveCount());
+                } else if (view.hasWarpUpgrade()) {
+                    subText = tr("gui.biocomputer_maid_bridge.phone.contact_sub_warp", view.idleMaids(), view.totalMaids());
+                } else {
+                    subText = tr("gui.biocomputer_maid_bridge.phone.contact_sub_ws", view.idleMaids(), view.totalMaids(), view.workspaceBoxes().size());
+                }
+            } else {
+                subText = c.coordText();
+            }
             if (this.font.width(subText) > listW - 18) {
                 subText = this.font.plainSubstrByWidth(subText, listW - 20);
             }
@@ -3261,21 +3549,21 @@ public class ProgravityPhoneScreen extends AbstractContainerScreen<ProgravityPho
         if (c.isStation()) {
             String stateText;
             if (!view.online()) {
-                stateText = " §7○ 未加载";
+                stateText = tr("gui.biocomputer_maid_bridge.phone.hdr_unloaded");
             } else if (view.isError()) {
-                stateText = " §6⚠ 告警";
+                stateText = tr("gui.biocomputer_maid_bridge.phone.hdr_alert");
             } else {
-                stateText = " §a● 待命 " + view.idleMaids() + "/" + view.totalMaids();
+                stateText = tr("gui.biocomputer_maid_bridge.phone.hdr_idle", view.idleMaids(), view.totalMaids());
             }
             String warpTag = view.combatSupportActiveCount() > 0
-                ? (" §d⚔支援:" + view.combatSupportActiveCount())
-                : (view.hasWarpUpgrade() ? " §d⚡跃迁" : "");
+                ? tr("gui.biocomputer_maid_bridge.phone.hdr_support", view.combatSupportActiveCount())
+                : (view.hasWarpUpgrade() ? tr("gui.biocomputer_maid_bridge.phone.hdr_warp") : "");
             String extra = view.online()
-                ? (warpTag + " §7队:" + view.queueSize() + " 工作区:" + view.workspaceBoxes().size() + "/16(" + view.workspaceUnionVolume() + "格)")
+                ? (warpTag + tr("gui.biocomputer_maid_bridge.phone.hdr_station_extra", view.queueSize(), view.workspaceBoxes().size(), view.workspaceUnionVolume()))
                 : "";
             header = "⌂ " + contactDisplayName + stateText + extra;
             if (this.font.width(header) > rw - 8) {
-                header = "⌂ " + contactDisplayName + stateText + warpTag + " §7" + view.workspaceBoxes().size() + "工作区";
+                header = "⌂ " + contactDisplayName + stateText + warpTag + tr("gui.biocomputer_maid_bridge.phone.hdr_station_compact_ws", view.workspaceBoxes().size());
                 if (this.font.width(header) > rw - 8) {
                     header = this.font.plainSubstrByWidth(header, rw - 14) + "…";
                 }
@@ -3283,14 +3571,16 @@ public class ProgravityPhoneScreen extends AbstractContainerScreen<ProgravityPho
         } else {
             String stateText;
             if (view.online()) {
-                stateText = " §a● 运行中";
+                stateText = tr("gui.biocomputer_maid_bridge.phone.hdr_running");
             } else if (view.isError()) {
-                String detail = view.errorDetail();
-                stateText = (detail == null || detail.isBlank()) ? " §c✖ 出错了" : (" §c✖ 出错了:" + detail);
+                String detail = view.resolvedErrorDetail();
+                stateText = (detail == null || detail.isBlank())
+                    ? tr("gui.biocomputer_maid_bridge.phone.hdr_error")
+                    : tr("gui.biocomputer_maid_bridge.phone.hdr_error_detail", detail);
             } else {
-                stateText = " §7○ 已关机";
+                stateText = tr("gui.biocomputer_maid_bridge.phone.hdr_powered_off");
             }
-            header = contactDisplayName + stateText + " §7(" + view.registeredWishes().size() + " 条愿望)";
+            header = contactDisplayName + stateText + tr("gui.biocomputer_maid_bridge.phone.hdr_wishes_count", view.registeredWishes().size());
             if (this.font.width(header) > rw - 8) {
                 header = contactDisplayName + stateText;
                 if (this.font.width(header) > rw - 8) {
@@ -3323,13 +3613,13 @@ public class ProgravityPhoneScreen extends AbstractContainerScreen<ProgravityPho
         msgs.sort(java.util.Comparator.comparingLong(e -> e.msg().gameTime()));
         if (msgs.isEmpty()) {
             Component emptyComp = this.aiMode
-                ? Component.literal(ModCompat.isBiotechLoaded()
-                    ? "✦ Progravity AI 助手已就绪！\n说出你的目的与计划，即可直接拆解派单；对能工智人可自动搭积木、校验自修复并一键写入运行。"
-                    : "✦ Progravity AI 助手已就绪！\n说出你的目的与计划，即可直接拆解派单，自动规划并一键调度女仆。")
+                ? Component.translatable(ModCompat.isBiotechLoaded()
+                    ? "gui.biocomputer_maid_bridge.phone.empty_ai_biotech"
+                    : "gui.biocomputer_maid_bridge.phone.empty_ai_standalone")
                 : (c.isStation()
-                    ? Component.literal(ModCompat.isBiotechLoaded()
-                        ? "直连女仆休息站（无需能工智人）。\n点击下方高频推荐或「工程/制造/后勤/战术」抽屉直接派单；\n框选区域后点「工作区」即可像强力胶一样叠加女仆工作区！"
-                        : "已连接女仆休息站。\n点击下方高频推荐或「工程/制造/后勤/战术」抽屉直接派单；\n框选区域后点「工作区」即可叠加划定女仆工作区！")
+                    ? Component.translatable(ModCompat.isBiotechLoaded()
+                        ? "gui.biocomputer_maid_bridge.phone.empty_station_biotech"
+                        : "gui.biocomputer_maid_bridge.phone.empty_station_standalone")
                     : Component.translatable("gui.biocomputer_maid_bridge.phone_empty_chat"));
             List<FormattedCharSequence> emptyLines = this.font.split(emptyComp, rw - 12);
             int ty = vpTop + 8;
@@ -3346,18 +3636,23 @@ public class ProgravityPhoneScreen extends AbstractContainerScreen<ProgravityPho
         }
 
         List<Integer> heights = new ArrayList<>(msgs.size());
+        List<List<FormattedCharSequence>> wrappedSenderAll = new ArrayList<>(msgs.size());
         List<List<FormattedCharSequence>> wrappedAll = new ArrayList<>(msgs.size());
         List<List<FormattedCharSequence>> wrappedAttachAll = new ArrayList<>(msgs.size());
         int totalH = 6;
         for (ChatDisplayEntry entry : msgs) {
             PhoneWishData.ChatMessage m = entry.msg();
-            List<FormattedCharSequence> lines = this.font.split(Component.literal(m.text()), maxBubbleW - 12);
-            List<FormattedCharSequence> attachLines = m.attachmentSummary().isBlank()
+            List<FormattedCharSequence> senderLines = m.fromPlayer()
                 ? List.of()
-                : this.font.split(Component.literal(m.attachmentSummary()), maxBubbleW - 12);
+                : this.font.split(m.resolvedSenderComponent(), maxBubbleW - 12);
+            List<FormattedCharSequence> lines = this.font.split(m.resolvedTextComponent(), maxBubbleW - 12);
+            List<FormattedCharSequence> attachLines = !m.hasAttachment()
+                ? List.of()
+                : this.font.split(m.resolvedAttachComponent(), maxBubbleW - 12);
+            wrappedSenderAll.add(senderLines);
             wrappedAll.add(lines);
             wrappedAttachAll.add(attachLines);
-            int bh = 8 + lines.size() * 10 + (m.fromPlayer() ? 0 : 10) + attachLines.size() * 10;
+            int bh = 8 + lines.size() * 10 + senderLines.size() * 10 + attachLines.size() * 10;
             heights.add(bh);
             totalH += bh + 4;
         }
@@ -3372,13 +3667,14 @@ public class ProgravityPhoneScreen extends AbstractContainerScreen<ProgravityPho
         for (int i = 0; i < msgs.size(); i++) {
             ChatDisplayEntry entry = msgs.get(i);
             PhoneWishData.ChatMessage m = entry.msg();
+            List<FormattedCharSequence> senderLines = wrappedSenderAll.get(i);
             List<FormattedCharSequence> lines = wrappedAll.get(i);
             List<FormattedCharSequence> attachLines = wrappedAttachAll.get(i);
             int bh = heights.get(i);
 
             int textW = 0;
+            for (FormattedCharSequence sl : senderLines) textW = Math.max(textW, this.font.width(sl));
             for (FormattedCharSequence l : lines) textW = Math.max(textW, this.font.width(l));
-            if (!m.fromPlayer()) textW = Math.max(textW, this.font.width(m.senderLabel()));
             for (FormattedCharSequence al : attachLines) textW = Math.max(textW, this.font.width(al));
 
             int bw = Math.min(maxBubbleW, Math.max(52, textW + 14));
@@ -3406,8 +3702,8 @@ public class ProgravityPhoneScreen extends AbstractContainerScreen<ProgravityPho
                 gg.renderOutline(bx, curY, bw, bh, border);
 
                 int ty = curY + 4;
-                if (!m.fromPlayer()) {
-                    gg.drawString(this.font, m.senderLabel(), bx + 6, ty, m.isError() ? 0xFFFF8888 : 0xFFFFD878, false);
+                for (FormattedCharSequence sl : senderLines) {
+                    gg.drawString(this.font, sl, bx + 6, ty, m.isError() ? 0xFFFF8888 : 0xFFFFD878, false);
                     ty += 10;
                 }
                 for (FormattedCharSequence l : lines) {
@@ -3443,8 +3739,10 @@ public class ProgravityPhoneScreen extends AbstractContainerScreen<ProgravityPho
             status = "§e⏳ " + AiAssistantClient.getBusyStatus();
         } else {
             ProgravityPhoneItem.ContactEntry sel = getSelectedContact();
-            String target = (sel != null && sel.isStation()) ? "休息站自然语言派单" : "能工智人自动搭积木";
-            status = "§b✦ AI 模式（" + target + "）§7· " + AiClientConfig.getModel();
+            String target = tr((sel != null && sel.isStation())
+                ? "gui.biocomputer_maid_bridge.phone.ai_target_station"
+                : "gui.biocomputer_maid_bridge.phone.ai_target_biocomputer");
+            status = tr("gui.biocomputer_maid_bridge.phone.ai_bar_status", target, AiClientConfig.getModel());
         }
         String clipped = this.font.plainSubstrByWidth(status, BAR_W - 94);
         gg.drawString(this.font, clipped, bx, by, 0xFFE6EEF8, false);
@@ -3457,10 +3755,12 @@ public class ProgravityPhoneScreen extends AbstractContainerScreen<ProgravityPho
         int pw = RIGHT_AREA_W - 20;
 
         ProgravityPhoneItem.ContactEntry sel = getSelectedContact();
-        String target = (sel != null && sel.isStation()) ? "休息站自然语言派单" : "能工智人自动搭积木";
+        String target = tr((sel != null && sel.isStation())
+            ? "gui.biocomputer_maid_bridge.phone.ai_target_station"
+            : "gui.biocomputer_maid_bridge.phone.ai_target_biocomputer");
         String title = this.aiRevisionBase != null
-            ? ("§e✎ 修改上一版 AI 方案 §7· " + target)
-            : ("§b✦ 编写 AI 提示词 §7· " + target);
+            ? tr("gui.biocomputer_maid_bridge.phone.ai_composer_title_revise", target)
+            : tr("gui.biocomputer_maid_bridge.phone.ai_composer_title_new", target);
         gg.drawString(this.font, this.font.plainSubstrByWidth(title, pw - 62), px, py + 4, 0xFFFFDF8E, false);
         gg.fill(px, py + 20, px + pw, py + 21, 0x664AD0FF);
 
@@ -3470,35 +3770,39 @@ public class ProgravityPhoneScreen extends AbstractContainerScreen<ProgravityPho
             int sx = Math.abs(selPosB.getX() - selPosA.getX()) + 1;
             int sy = Math.abs(selPosB.getY() - selPosA.getY()) + 1;
             int sz = Math.abs(selPosB.getZ() - selPosA.getZ()) + 1;
-            attachParts.add("选区 " + sx + "×" + sy + "×" + sz);
+            attachParts.add(tr("gui.biocomputer_maid_bridge.phone.ai_ctx_sel", sx, sy, sz));
         } else {
-            attachParts.add("脚下坐标");
+            attachParts.add(tr("gui.biocomputer_maid_bridge.phone.ai_ctx_feet"));
         }
         if (!attachedSchematic.isEmpty()) {
-            attachParts.add("蓝图:" + attachedSchematic.getHoverName().getString());
+            attachParts.add(tr("gui.biocomputer_maid_bridge.phone.ai_ctx_schematic", attachedSchematic.getHoverName().getString()));
         }
         if (!attachedItem.isEmpty()) {
-            attachParts.add("物品:" + attachedItem.getHoverName().getString());
+            attachParts.add(tr("gui.biocomputer_maid_bridge.phone.ai_ctx_item", attachedItem.getHoverName().getString()));
         }
-        String attachLine = "§7附带上下文：" + String.join(" · ", attachParts);
+        String attachLine = tr("gui.biocomputer_maid_bridge.phone.ai_ctx_line", String.join(" · ", attachParts));
         gg.drawString(this.font, this.font.plainSubstrByWidth(attachLine, pw - 92), px, py + 184, 0xFFB5C4D8, false);
 
         // 底部快捷键与字数提示
         int len = this.aiPromptBox != null ? this.aiPromptBox.getValue().length() : this.aiPromptDraft.length();
-        String tip = "§8回车换行 · Ctrl+Enter 快捷发送 · 已写 " + len + "/800 字";
+        String tip = tr("gui.biocomputer_maid_bridge.phone.ai_composer_footer", len);
         gg.drawString(this.font, this.font.plainSubstrByWidth(tip, pw), px, py + 226, 0xFF7D8A9E, false);
     }
 
     private void renderDeleteConfirmView(GuiGraphics gg, int x, int y) {
         BrassUiHelper.drawConsole(gg, x + RIGHT_AREA_X, y + RIGHT_AREA_Y, RIGHT_AREA_W, RIGHT_AREA_H);
         int cx = x + RIGHT_AREA_X + RIGHT_AREA_W / 2;
-        int cy = y + RIGHT_AREA_Y + 56;
+        int cy = y + RIGHT_AREA_Y + 52;
         String name = (pendingDeleteContactIdx >= 0 && pendingDeleteContactIdx < contacts.size())
             ? displayName(contacts.get(pendingDeleteContactIdx))
             : "";
-        gg.drawCenteredString(this.font, Component.literal("§c⚠ 删除联系人确认"), cx, cy, 0xFFFF7A7A);
+        gg.drawCenteredString(this.font, Component.translatable("gui.biocomputer_maid_bridge.phone.delete_confirm_header"), cx, cy, 0xFFFF7A7A);
         gg.drawCenteredString(this.font, Component.translatable("gui.biocomputer_maid_bridge.delete_confirm_title", name), cx, cy + 20, 0xFFF2E6CE);
-        gg.drawCenteredString(this.font, Component.literal("§7删除后仅从手机通讯录移除，不会破坏世界中的方块"), cx, cy + 36, 0xFF9EAAC0);
+        int noteY = cy + 36;
+        for (FormattedCharSequence line : this.font.split(Component.translatable("gui.biocomputer_maid_bridge.phone.delete_confirm_note"), RIGHT_AREA_W - 44)) {
+            gg.drawCenteredString(this.font, line, cx, noteY, 0xFF9EAAC0);
+            noteY += 10;
+        }
     }
 
     private void renderAiHelpView(GuiGraphics gg, int x, int y) {
@@ -3507,14 +3811,14 @@ public class ProgravityPhoneScreen extends AbstractContainerScreen<ProgravityPho
         int py = y + RIGHT_AREA_Y + 8;
         int pw = RIGHT_AREA_W - 20;
 
-        gg.drawString(this.font, Component.literal("§b? ").append(Component.translatable("gui.biocomputer_maid_bridge.ai_help_title")), px, py + 4, 0xFF9EE8FF, false);
+        gg.drawString(this.font, this.font.plainSubstrByWidth("§b? " + tr("gui.biocomputer_maid_bridge.ai_help_title"), pw - 46), px, py + 4, 0xFF9EE8FF, false);
         gg.fill(px, py + 20, px + pw, py + 21, 0x664AA6D4);
-        gg.drawString(this.font, "§7点击任意示例即可开启 AI 模式并自动填入输入框：", px, py + 28, 0xFFD9C7A7, false);
+        gg.drawString(this.font, this.font.plainSubstrByWidth(tr("gui.biocomputer_maid_bridge.phone.ai_help_intro"), pw), px, py + 28, 0xFFD9C7A7, false);
 
-        gg.drawString(this.font, "§8· 休息站示例：框选区域后一键串联多项工程指令", px + 2, py + 73, 0xFFA8B4C4, false);
-        gg.drawString(this.font, "§8· 休息站示例：伐木造林并顺手清扫周围掉落物", px + 2, py + 115, 0xFFA8B4C4, false);
+        gg.drawString(this.font, this.font.plainSubstrByWidth(tr("gui.biocomputer_maid_bridge.phone.ai_help_note1"), pw - 4), px + 2, py + 73, 0xFFA8B4C4, false);
+        gg.drawString(this.font, this.font.plainSubstrByWidth(tr("gui.biocomputer_maid_bridge.phone.ai_help_note2"), pw - 4), px + 2, py + 115, 0xFFA8B4C4, false);
         if (ModCompat.isBiotechLoaded()) {
-            gg.drawString(this.font, "§8· 能工智人示例：自动搭积木循环巡检菜地并派单", px + 2, py + 157, 0xFFA8B4C4, false);
+            gg.drawString(this.font, this.font.plainSubstrByWidth(tr("gui.biocomputer_maid_bridge.phone.ai_help_note3"), pw - 4), px + 2, py + 157, 0xFFA8B4C4, false);
         }
     }
 
@@ -3524,7 +3828,7 @@ public class ProgravityPhoneScreen extends AbstractContainerScreen<ProgravityPho
         int py = y + RIGHT_AREA_Y + 8;
         int pw = RIGHT_AREA_W - 20;
 
-        gg.drawString(this.font, "§e⚙ Progravity AI 本地接口设置", px, py + 4, 0xFFFFDF8E, false);
+        gg.drawString(this.font, this.font.plainSubstrByWidth(tr("gui.biocomputer_maid_bridge.phone.ai_settings_title"), pw - 44), px, py + 4, 0xFFFFDF8E, false);
         gg.fill(px, py + 20, px + pw, py + 21, 0x66D4A64A);
 
         gg.drawString(this.font, "Base URL", px, py + 31, 0xFFD9C7A7, false);
@@ -3542,10 +3846,10 @@ public class ProgravityPhoneScreen extends AbstractContainerScreen<ProgravityPho
             msgY += 13;
         }
         String keySourceHint = AiClientConfig.isApiKeyFromEnv()
-            ? ("环境变量 " + AiClientConfig.ENV_API_KEY)
-            : ("本机私有文件 " + AiClientConfig.getSecretFileDisplayPath());
-        gg.drawString(this.font, this.font.plainSubstrByWidth("§7当前密钥：" + AiClientConfig.maskedApiKey() + "（" + keySourceHint + "）", pw), px, py + 204, 0xFF9EAAC0, false);
-        gg.drawString(this.font, "§8安全保证：独立于 config/ 导出不泄露，绝不上传服务端/不入存档/不打日志", px, py + 218, 0xFF7D8A9E, false);
+            ? tr("gui.biocomputer_maid_bridge.phone.ai_key_src_env", AiClientConfig.ENV_API_KEY)
+            : tr("gui.biocomputer_maid_bridge.phone.ai_key_src_file", AiClientConfig.getSecretFileDisplayPath());
+        gg.drawString(this.font, this.font.plainSubstrByWidth(tr("gui.biocomputer_maid_bridge.phone.ai_key_current", AiClientConfig.maskedApiKey(), keySourceHint), pw), px, py + 204, 0xFF9EAAC0, false);
+        gg.drawString(this.font, this.font.plainSubstrByWidth(tr("gui.biocomputer_maid_bridge.phone.ai_key_security_note"), pw), px, py + 218, 0xFF7D8A9E, false);
     }
 
     private void renderStationDrawerBackdrop(GuiGraphics gg, int dx, int dy, int dw, int dh) {

@@ -43,8 +43,13 @@ public class MaidRestStationMenu extends AbstractContainerMenu {
     public static final int TAB_ACCESS = 6;
     public static final int TAB_CANTEEN = 7;
 
-    public static final int GUI_WIDTH = 296;
+    public static final int GUI_WIDTH = 340;
     public static final int GUI_HEIGHT = 280;
+    public static final int INV_START_X = (GUI_WIDTH - 162) / 2;
+    public static final int INV_START_Y = 190;
+    public static final int TWO_COL_SLOT_X = 18;
+    public static final int TWO_COL_STEP_X = 158;
+    public static final int CANTEEN_SLOT_Y = 115;
 
     private final BlockPos stationPos;
     @Nullable
@@ -93,15 +98,15 @@ public class MaidRestStationMenu extends AbstractContainerMenu {
         for (int i = 0; i < MaidRestStationBlockEntity.IO_SLOT_COUNT; i++) {
             int col = i / 3;
             int row = i % 3;
-            int x = 20 + col * 136;
+            int x = TWO_COL_SLOT_X + col * TWO_COL_STEP_X;
             int y = 74 + row * 30;
             addSlot(new ConditionalHandlerSlot(ioHandler, i, x, y, () -> activeTab == TAB_WIRELESS_IO, stack -> stack.getItem() instanceof ItemWirelessIO));
         }
 
         // 6..14：9 个休息站食堂实物食物槽（仅在 Tab 7 食物页显示，居中 1×9 排布）
         for (int i = 0; i < MaidRestStationBlockEntity.CANTEEN_SLOT_COUNT; i++) {
-            int x = 68 + i * 18;
-            int y = 122;
+            int x = INV_START_X + i * 18;
+            int y = CANTEEN_SLOT_Y;
             addSlot(new ConditionalHandlerSlot(canteenHandler, i, x, y, () -> activeTab == TAB_CANTEEN, MaidRestStationBlockEntity::isEdibleFood));
         }
 
@@ -112,14 +117,14 @@ public class MaidRestStationMenu extends AbstractContainerMenu {
         for (int i = 0; i < MaidRestStationBlockEntity.FACTORY_CARD_SLOT_COUNT; i++) {
             int col = i / 3;
             int row = i % 3;
-            int x = 20 + col * 136;
+            int x = TWO_COL_SLOT_X + col * TWO_COL_STEP_X;
             int y = 116 + row * 22;
             addSlot(new ConditionalHandlerSlot(factoryCardHandler, i, x, y, () -> activeTab == TAB_FACTORY, stack -> stack.getItem() instanceof FactoryContractCardItem));
         }
 
         // 22..57：玩家背包（仅在 Tab 2 / Tab 3 / Tab 4 / Tab 5 / Tab 7 显示，配合两行顶栏下移至 y=190）
-        int invStartX = 68;
-        int invStartY = 190;
+        int invStartX = INV_START_X;
+        int invStartY = INV_START_Y;
         for (int row = 0; row < 3; row++) {
             for (int col = 0; col < 9; col++) {
                 addSlot(new ConditionalPlayerSlot(playerInv, col + row * 9 + 9, invStartX + col * 18, invStartY + row * 18, this::showsInventory));

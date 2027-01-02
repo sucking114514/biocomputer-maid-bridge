@@ -13,6 +13,8 @@ import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 import net.minecraft.client.Minecraft;
+import net.minecraft.client.resources.language.I18n;
+import net.minecraft.network.chat.Component;
 import net.neoforged.neoforge.network.PacketDistributor;
 import org.jetbrains.annotations.Nullable;
 
@@ -94,7 +96,8 @@ public final class AiAssistantClient {
         String userPrompt,
         String attachmentContext,
         @Nullable AiDraft revisionBase,
-        String revisionSuggestion
+        String revisionSuggestion,
+        String uiLanguageCode
     ) {}
 
     private static final int MAX_HTTP_RESPONSE_BYTES = 2 * 1024 * 1024; // 2 MiB
@@ -122,6 +125,44 @@ public final class AiAssistantClient {
     private static volatile boolean lastTestOk = false;
 
     private AiAssistantClient() {}
+
+    private static String tr(String key, Object... args) {
+        return Component.translatable(key, args).getString();
+    }
+
+    private static String resolveClientLanguageCode() {
+        try {
+            Minecraft mc = Minecraft.getInstance();
+            if (mc != null && mc.getLanguageManager() != null) {
+                String selected = mc.getLanguageManager().getSelected();
+                if (selected != null && !selected.isBlank()) {
+                    return selected.trim().toLowerCase(Locale.ROOT);
+                }
+            }
+        } catch (RuntimeException ignored) {}
+        return "en_us";
+    }
+
+    private static boolean isChineseLanguage(@Nullable String langCode) {
+        return langCode != null && ("lzh".equals(langCode) || langCode.startsWith("zh_"));
+    }
+
+    private static String buildOutputLanguageInstruction(String langCode, String targetFields) {
+        String code = (langCode == null || langCode.isBlank()) ? "en_us" : langCode;
+        if ("zh_cn".equals(code)) {
+            return "Output language requirement: The player's current game UI language is zh_cn. Write "
+                + targetFields
+                + " in natural, concise Simplified Chinese, unless the player explicitly asks for another language in their request.";
+        }
+        if (isChineseLanguage(code)) {
+            return "Output language requirement: The player's current game UI language is " + code + ". Write "
+                + targetFields
+                + " in natural, concise Chinese matching the player's UI language, unless the player explicitly asks for another language in their request.";
+        }
+        return "Output language requirement: The player's current game UI language is " + code + ". Write "
+            + targetFields
+            + " in natural, concise English (matching the player's UI language), unless the player explicitly asks for another language in their request.";
+    }
 
     public static boolean isBusy() {
         return busy;
@@ -276,24 +317,38 @@ public final class AiAssistantClient {
 
         String baseUrl = AiClientConfig.getBaseUrl();
         if (baseUrl.isBlank()) {
-            appendLocalMessage(contactKey, false, "【AI 助手】", "请先点击右上角「AI设置」填写接口 Base URL 和模型名称！", "", true);
+            appendLocalMessage(
+                contactKey, false,
+                tr("gui.biocomputer_maid_bridge.ai.sender_assistant"),
+                tr("gui.biocomputer_maid_bridge.ai.err_missing_base_url"),
+                "", true
+            );
             return;
         }
 
         long gen = REQUEST_GEN.incrementAndGet();
         busy = true;
         busyStatus = revisionBase != null
-            ? "正在按你的建议修订上一版方案…"
-            : (isStation ? "正在读取休息站实时状态…" : "正在读取能工智人积木目录与算力…");
+            ? tr("gui.biocomputer_maid_bridge.ai.status_revising")
+            : (isStation
+                ? tr("gui.biocomputer_maid_bridge.ai.status_reading_station")
+                : tr("gui.biocomputer_maid_bridge.ai.status_reading_biocomputer"));
         DRAFTS.remove(contactKey);
+        String uiLang = resolveClientLanguageCode();
         pendingContextRequest = new PendingRequest(
             gen, contactKey, isStation, cleanPrompt,
             attachmentContext == null ? "" : attachmentContext,
-            revisionBase, cleanRev
+            revisionBase, cleanRev, uiLang
         );
 
-        String bubbleText = revisionBase != null ? ("【修改建议】" + cleanRev) : cleanPrompt;
-        appendLocalMessage(contactKey, true, "我 (AI)", bubbleText, attachmentContext == null ? "" : attachmentContext, false);
+        String bubbleText = revisionBase != null
+            ? tr("gui.biocomputer_maid_bridge.ai.revision_bubble", cleanRev)
+            : cleanPrompt;
+        appendLocalMessage(
+            contactKey, true,
+            tr("gui.biocomputer_maid_bridge.ai.sender_player"),
+            bubbleText, attachmentContext == null ? "" : attachmentContext, false
+        );
         refreshPhoneScreen(true);
 
         PacketDistributor.sendToServer(new PhoneSyncPayloads.AiRequestContextPayload(contactKey));
@@ -306,7 +361,7 @@ public final class AiAssistantClient {
     /**
      * 收到服务端下发的 AI 上下文快照后，在独立后台线程执行 HTTP 请求 + 校验 + 自修复闭环。
      */
-    public static void onContextSnapshot(String contactKey, boolean ok, String errorMsg, String contextJson) {
+    public static void onContextSnapshot(String contactKey, boolean ok, Component errorMsg, String contextJson) {
         PendingRequest req = pendingContextRequest;
         if (req == null || !req.contactKey().equals(contactKey) || isStale(req.generation())) {
             return;
@@ -317,7 +372,13 @@ public final class AiAssistantClient {
             if (!isStale(req.generation())) {
                 busy = false;
                 busyStatus = "";
-                appendLocalMessage(contactKey, false, "【AI 助手】", "获取上下文失败：" + errorMsg, "", true);
+                Component safeErr = errorMsg == null ? Component.empty() : errorMsg;
+                appendLocalMessage(
+                    contactKey, false,
+                    tr("gui.biocomputer_maid_bridge.ai.sender_assistant"),
+                    Component.translatable("gui.biocomputer_maid_bridge.ai.err_context_failed", safeErr).getString(),
+                    "", true
+                );
                 playFeedbackSound(true);
             }
             return;
@@ -330,19 +391,24 @@ public final class AiAssistantClient {
             }
         } catch (Exception ignored) {}
 
-        busyStatus = (req.revisionBase() != null ? "正在修订方案（" : "正在请求 AI 模型（")
-            + AiClientConfig.getModel() + "）…";
+        busyStatus = tr(
+            req.revisionBase() != null
+                ? "gui.biocomputer_maid_bridge.ai.status_revising_model"
+                : "gui.biocomputer_maid_bridge.ai.status_requesting_model",
+            AiClientConfig.getModel()
+        );
         refreshPhoneScreen(false);
 
         activeWorkflowFuture = CompletableFuture.runAsync(() -> runAiWorkflow(req, contextJson), AI_POOL);
     }
 
-    public static void onApplyResult(String contactKey, boolean ok, String message, boolean hasBackup, boolean clearDraft) {
+    public static void onApplyResult(String contactKey, boolean ok, Component message, boolean hasBackup, boolean clearDraft) {
         BACKUP_FLAGS.put(contactKey, hasBackup);
         if (ok && clearDraft) {
             DRAFTS.remove(contactKey);
         }
-        appendLocalMessage(contactKey, false, "【AI 助手】", message, "", !ok);
+        String resolvedMsg = message == null ? "" : message.getString();
+        appendLocalMessage(contactKey, false, tr("gui.biocomputer_maid_bridge.ai.sender_assistant"), resolvedMsg, "", !ok);
         playFeedbackSound(!ok);
         refreshPhoneScreen(true);
     }
@@ -351,7 +417,7 @@ public final class AiAssistantClient {
      * 「AI设置」面板连通性测试（异步 GET /models，绝不记录或回显 API Key）。
      */
     public static void testConnection(String baseUrl, String apiKey, String model, int timeoutSeconds) {
-        lastTestStatus = "正在测试连通性…";
+        lastTestStatus = tr("gui.biocomputer_maid_bridge.ai.test_running");
         lastTestOk = false;
         refreshPhoneScreen(false);
 
@@ -373,7 +439,7 @@ public final class AiAssistantClient {
                     String matchNote = checkModelInResponse(body, trimmedModel);
                     if (matchNote == null) {
                         lastTestOk = true;
-                        lastTestStatus = "§a✓ 连通成功（HTTP " + code + " · 模型 " + trimmedModel + "）";
+                        lastTestStatus = tr("gui.biocomputer_maid_bridge.ai.test_ok", code, trimmedModel);
                     } else {
                         lastTestOk = false;
                         lastTestStatus = "§e⚠ " + matchNote;
@@ -382,16 +448,16 @@ public final class AiAssistantClient {
                     closeQuietly(resp.body());
                     lastTestOk = false;
                     if (code == 401 || code == 403) {
-                        lastTestStatus = "§c✖ 认证失败（HTTP " + code + "），请检查 API Key / 权限";
+                        lastTestStatus = tr("gui.biocomputer_maid_bridge.ai.test_auth_failed", code);
                     } else {
-                        lastTestStatus = "§c✖ 接口返回 HTTP " + code + "，请检查地址与模型";
+                        lastTestStatus = tr("gui.biocomputer_maid_bridge.ai.test_http_error", code);
                     }
                 }
             } catch (Exception e) {
                 lastTestOk = false;
                 String msg = sanitizeApiError(e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage(), apiKey);
                 if (msg.length() > 48) msg = msg.substring(0, 47) + "…";
-                lastTestStatus = "§c✖ 连接失败：" + msg;
+                lastTestStatus = tr("gui.biocomputer_maid_bridge.ai.test_connect_failed", msg);
             }
             Minecraft.getInstance().execute(() -> refreshPhoneScreen(false));
         }, AI_POOL);
@@ -421,7 +487,7 @@ public final class AiAssistantClient {
                     return null;
                 }
             }
-            return "接口可达，但模型列表未找到 " + model;
+            return tr("gui.biocomputer_maid_bridge.ai.test_model_missing", model);
         } catch (Exception ignored) {
             return null;
         }
@@ -444,43 +510,50 @@ public final class AiAssistantClient {
             );
             busy = false;
             busyStatus = "";
-            appendLocalMessage(req.contactKey(), false, "【AI 助手】", "AI 调用失败：" + msg, "", true);
+            appendLocalMessage(
+                req.contactKey(), false,
+                tr("gui.biocomputer_maid_bridge.ai.sender_assistant"),
+                tr("gui.biocomputer_maid_bridge.ai.err_call_failed", msg),
+                "", true
+            );
             playFeedbackSound(true);
         }
     }
 
     private static void runStationWorkflow(PendingRequest req, String contextJson) throws Exception {
+        String langRule = buildOutputLanguageInstruction(req.uiLanguageCode(), "the \"reply\" field");
         String systemPrompt = """
-            你是 Minecraft 整合包《Progravity OS》的女仆休息站智能调度助手。
-            你必须只输出一个严格合法的 JSON 对象（不要输出多余解释或 markdown），格式如下：
+            You are the Maid Rest Station smart dispatch assistant in Minecraft modpack "Progravity OS" (Maid Dispatch Hub).
+            You MUST output ONLY one strictly valid JSON object (no extra explanation or markdown fences), with this schema:
             {
-              "reply": "简洁自然的中文说明，告诉玩家你将派女仆按什么顺序做什么",
+              "reply": "Concise, natural explanation telling the player what the Maids will do and in what order",
               "serial": true,
               "actions": [
-                { "command": "StationCommand枚举名", "ioTag": "", "itemId": "", "itemCount": 0, "extraArg": "" }
+                { "command": "StationCommand enum name", "ioTag": "", "itemId": "", "itemCount": 0, "extraArg": "" }
               ]
             }
-            重要规则：
-            1. actions 中的 command 必须严格来自上下文 JSON 的 commands[].id 列表，禁止虚构；
-            2. 默认 "serial": true，所有步骤将严格按数组顺序串行执行（前一步彻底完成后再派下一步，例如先 TERRAFORM_CLEAR 再 LIGHT_AREA）；仅当步骤完全互不干扰且玩家明确要求同时执行时才可设为 false；多步方案禁止混入 RECALL_ALL 或 COMBAT_SUPPORT；
-            3. 特别注意农田开荒场景：若玩家要求“在选区中间挖洞倒水/加水源/灌溉，再锄地种某种作物（如土豆、小麦、胡萝卜、甜菜）”，只需输出 1 条 FARM_SETUP 指令，设置 "extraArg": "irrigate"，并在 "itemId" 填写作物物品ID（如 "minecraft:potato" / "minecraft:wheat_seeds" / "minecraft:carrot" / "minecraft:beetroot_seeds"）；严禁为了挖水坑而额外添加 TERRAFORM_CLEAR 或 TERRAFORM_FILL！
-            4. 如果玩家只是闲聊或无法对应任何指令，actions 可为空数组 []，在 reply 中友好说明。
-            """;
+            Critical rules:
+            1. Every "command" in "actions" MUST come strictly from the context JSON's commands[].id list; never invent commands.
+            2. Default to "serial": true so steps run strictly in array order (wait until each step finishes before dispatching the next, e.g. TERRAFORM_CLEAR then LIGHT_AREA). Set "serial": false ONLY when steps are completely independent and the player explicitly asks to run them simultaneously. Multi-step plans MUST NOT include RECALL_ALL or COMBAT_SUPPORT.
+            3. Farmland setup & irrigation: If the player asks to dig center water holes / add water / irrigate the selection and hoe/plant a crop (e.g. potato, wheat, carrot, beetroot), output ONLY ONE FARM_SETUP action with "extraArg": "irrigate" and set "itemId" to the crop item ID (such as "minecraft:potato" / "minecraft:wheat_seeds" / "minecraft:carrot" / "minecraft:beetroot_seeds"). NEVER add extra TERRAFORM_CLEAR or TERRAFORM_FILL actions just to dig a water hole!
+            4. If the player is only chatting or no command matches, set "actions" to [] and reply politely in "reply".
+            5. """ + langRule + "\n";
 
         JsonArray messages = new JsonArray();
         messages.add(chatMsg("system", systemPrompt));
         StringBuilder userContent = new StringBuilder();
-        userContent.append("【休息站上下文】\n").append(contextJson);
+        userContent.append("[Rest Station Context]\n").append(contextJson);
         if (!req.attachmentContext().isBlank()) {
-            userContent.append("\n【当前手机附件】").append(req.attachmentContext());
+            userContent.append("\n[Current Phone Attachment]\n").append(req.attachmentContext());
         }
         if (req.revisionBase() != null) {
-            userContent.append("\n【玩家原始需求】").append(req.revisionBase().originalPrompt());
-            userContent.append("\n【上一版已生成方案 JSON】\n").append(req.revisionBase().rawPlanJson());
-            userContent.append("\n【玩家本次修改建议】").append(req.revisionSuggestion());
-            userContent.append("\n请严格依据修改建议修订上述方案，并输出新的完整合法 JSON 对象。");
+            userContent.append("\n[Original Player Request]\n").append(req.revisionBase().originalPrompt());
+            userContent.append("\n[Previous Generated Plan JSON]\n").append(req.revisionBase().rawPlanJson());
+            userContent.append("\n[Player Revision Request]\n").append(req.revisionSuggestion());
+            userContent.append("\nRevise the plan above strictly according to the revision request and return ONLY a new complete valid JSON object. ")
+                .append(langRule);
         } else {
-            userContent.append("\n【玩家需求】").append(req.userPrompt());
+            userContent.append("\n[Player Request]\n").append(req.userPrompt());
         }
         messages.add(chatMsg("user", userContent.toString()));
 
@@ -488,7 +561,7 @@ public final class AiAssistantClient {
         for (int round = 0; round <= maxRepairs; round++) {
             if (isStale(req.generation())) return;
             if (round > 0) {
-                busyStatus = "正在自动修正指令（第 " + round + "/" + maxRepairs + " 轮）…";
+                busyStatus = tr("gui.biocomputer_maid_bridge.ai.status_repair_station", round, maxRepairs);
                 Minecraft.getInstance().execute(() -> refreshPhoneScreen(false));
             }
             String content = callChatCompletions(messages);
@@ -502,7 +575,9 @@ public final class AiAssistantClient {
 
             try {
                 JsonObject obj = JsonParser.parseString(cleaned).getAsJsonObject();
-                replyText = obj.has("reply") ? obj.get("reply").getAsString() : "已生成休息站调度方案";
+                replyText = obj.has("reply")
+                    ? obj.get("reply").getAsString()
+                    : tr("gui.biocomputer_maid_bridge.ai.default_station_reply");
                 if (obj.has("serial") && obj.get("serial").isJsonPrimitive()) {
                     serial = obj.get("serial").getAsBoolean();
                 }
@@ -513,7 +588,7 @@ public final class AiAssistantClient {
                         String cmdStr = aObj.has("command") ? aObj.get("command").getAsString().trim() : "";
                         PhoneSyncPayloads.StationCommand cmd = parseStationCommand(cmdStr);
                         if (cmd == null) {
-                            validationErr = "未知的休息站指令 command='" + cmdStr + "'，请严格使用上下文 commands[].id 列表中的枚举名";
+                            validationErr = tr("gui.biocomputer_maid_bridge.ai.err_unknown_station_cmd", cmdStr);
                             break;
                         }
                         String ioTag = PhoneSyncPayloads.truncateForPacket(
@@ -530,13 +605,13 @@ public final class AiAssistantClient {
                     }
                 }
             } catch (Exception e) {
-                validationErr = "返回不是合法 JSON 对象：" + e.getMessage();
+                validationErr = tr("gui.biocomputer_maid_bridge.ai.err_invalid_json", e.getMessage());
             }
 
             if (validationErr == null) {
                 if (isStale(req.generation())) return;
                 String basePrompt = req.revisionBase() != null
-                    ? (req.revisionBase().originalPrompt() + "（修订：" + req.revisionSuggestion() + "）")
+                    ? (req.revisionBase().originalPrompt() + " (Revision: " + req.revisionSuggestion() + ")")
                     : req.userPrompt();
                 AiDraft draft = new AiDraft(
                     req.contactKey(), true, replyText, "", "", planned, round, !planned.isEmpty(),
@@ -547,21 +622,36 @@ public final class AiAssistantClient {
                 }
                 busy = false;
                 busyStatus = "";
-                String modePrefix = (planned.size() > 1 && serial) ? "待确认串行指令：" : "待确认指令：";
-                String actionTags = planned.isEmpty() ? "" : (modePrefix + summarizeStationActions(planned));
-                appendLocalMessage(req.contactKey(), false, "【AI 调度】", replyText, actionTags, false);
+                String actionTags = planned.isEmpty() ? "" : tr(
+                    (planned.size() > 1 && serial)
+                        ? "gui.biocomputer_maid_bridge.ai.pending_serial_orders"
+                        : "gui.biocomputer_maid_bridge.ai.pending_orders",
+                    summarizeStationActions(planned)
+                );
+                appendLocalMessage(
+                    req.contactKey(), false,
+                    tr("gui.biocomputer_maid_bridge.ai.sender_dispatch"),
+                    replyText, actionTags, false
+                );
                 playFeedbackSound(false);
                 return;
             }
 
             if (round < maxRepairs) {
                 messages.add(chatMsg("assistant", content));
-                messages.add(chatMsg("user", "校验失败：" + validationErr + "。请立即修正并只返回合法 JSON 对象。"));
+                messages.add(chatMsg("user",
+                    "Validation failed: " + validationErr
+                        + ". Fix the error immediately and return ONLY a valid JSON object. " + langRule));
             } else {
                 if (isStale(req.generation())) return;
                 busy = false;
                 busyStatus = "";
-                appendLocalMessage(req.contactKey(), false, "【AI 调度】", "经过 " + maxRepairs + " 轮自修复仍未通过校验：" + validationErr, "", true);
+                appendLocalMessage(
+                    req.contactKey(), false,
+                    tr("gui.biocomputer_maid_bridge.ai.sender_dispatch"),
+                    tr("gui.biocomputer_maid_bridge.ai.err_repair_exhausted", maxRepairs, validationErr),
+                    "", true
+                );
                 playFeedbackSound(true);
                 return;
             }
@@ -573,7 +663,12 @@ public final class AiAssistantClient {
             if (isStale(req.generation())) return;
             busy = false;
             busyStatus = "";
-            appendLocalMessage(req.contactKey(), false, "【AI 助手】", "当前未安装 Create: Biotech（能工智人）模组。", "", true);
+            appendLocalMessage(
+                req.contactKey(), false,
+                tr("gui.biocomputer_maid_bridge.ai.sender_assistant"),
+                tr("gui.biocomputer_maid_bridge.ai.err_biotech_not_installed"),
+                "", true
+            );
             playFeedbackSound(true);
             return;
         }
@@ -581,12 +676,13 @@ public final class AiAssistantClient {
         int blockLimit = ctxObj.has("blockLimit") ? ctxObj.get("blockLimit").getAsInt() : 64;
         Set<String> allowedOps = extractAllowedOps(ctxObj);
 
+        String langRule = buildOutputLanguageInstruction(req.uiLanguageCode(), "the \"summary\" and \"presetName\" fields");
         String systemPrompt = """
-            你是 Minecraft 模组《Create: Biotech（能工智人）》+《Maid Dispatch Hub》的积木编程专家。
-            你必须只输出一个严格合法的 JSON 对象（禁止输出多余解释文字或 markdown），结构如下：
+            You are a block-programming expert for Minecraft mods "Create: Biotech" and "Maid Dispatch Hub".
+            You MUST output ONLY one strictly valid JSON object (no extra explanation or markdown fences), with this schema:
             {
-              "summary": "用简洁中文解释这段积木程序的逻辑与使用方法",
-              "presetName": "简短中文预设名（不超过16字）",
+              "summary": "Concise explanation of this block program's logic and how to use it",
+              "presetName": "Short preset name (concise, <= 16 Chinese chars or <= 32 ASCII chars)",
               "program": {
                 "format": "create_biotech.scratch",
                 "version": 7,
@@ -613,7 +709,7 @@ public final class AiAssistantClient {
                                   {
                                     "op": "biocomputer_maid_bridge:maid_dispatch/wish_received",
                                     "shape": "boolean",
-                                    "inputs": [{ "type": "text", "value": "示例愿望" }]
+                                    "inputs": [{ "type": "text", "value": "example_wish" }]
                                   }
                                 ],
                                 "bodies": [
@@ -621,7 +717,7 @@ public final class AiAssistantClient {
                                     {
                                       "op": "biocomputer_maid_bridge:maid_dispatch/reply_phone",
                                       "shape": "command",
-                                      "inputs": [{ "type": "text", "value": "收到！" }]
+                                      "inputs": [{ "type": "text", "value": "Received!" }]
                                     }
                                   ]
                                 ]
@@ -635,28 +731,29 @@ public final class AiAssistantClient {
                 ]
               }
             }
-            硬性语法规则（违反必报错）：
-            1. program.commands 中每一个积木的 op 必须严格来自上下文 allowedBlocks 列表；
-            2. 字面量输入 ONLY 使用 {"type":"text","value":"..."} 或 {"type":"number","value":"20"} 或 {"type":"boolean","value":"true"}；
-            3. 嵌套传感/条件/表达式积木 ONLY 使用 {"op":"...","shape":"boolean"或"reporter","mode":"可选","inputs":[...]}，绝对禁止在嵌套积木对象上添加 "type" 或 "value" 字段（否则解析器会丢弃 op！）；
-            4. create_biotech:flow/if 的条件槽位必须是真实的 boolean 积木（如 wish_received、create_biotech:operators/equals 等），严禁填常量 {"type":"boolean","value":"true"} 造成无条件死循环刷屏！
-            5. 所有积木的 inputs 数组长度必须与 allowedBlocks 定义一致，严禁留空槽；总积木数不得超过 blockLimit；休息站名优先使用上下文 stations 中的真实名称。
-            """;
+            Strict syntax rules (violations cause validation errors):
+            1. Every block "op" in program.commands MUST come strictly from the context "allowedBlocks" list.
+            2. Literal inputs MUST ONLY use {"type":"text","value":"..."}, {"type":"number","value":"20"}, or {"type":"boolean","value":"true"}.
+            3. Nested sensor/condition/expression blocks MUST ONLY use {"op":"...","shape":"boolean" or "reporter","mode":"optional","inputs":[...]}; NEVER add "type" or "value" fields to a nested block object (the parser will drop "op"!).
+            4. The condition slot of create_biotech:flow/if MUST be a real boolean block (such as wish_received or create_biotech:operators/equals); NEVER put a constant {"type":"boolean","value":"true"} that causes an unconditional spam loop!
+            5. Every block's "inputs" array length MUST match its definition in allowedBlocks (no empty slots); total block count MUST NOT exceed blockLimit; prefer real station names from the context "stations" list.
+            6. """ + langRule + "\n";
 
         JsonArray messages = new JsonArray();
         messages.add(chatMsg("system", systemPrompt));
         StringBuilder userContent = new StringBuilder();
-        userContent.append("【能工智人上下文】\n").append(contextJson);
+        userContent.append("[Biocomputer Context]\n").append(contextJson);
         if (!req.attachmentContext().isBlank()) {
-            userContent.append("\n【当前手机附件】").append(req.attachmentContext());
+            userContent.append("\n[Current Phone Attachment]\n").append(req.attachmentContext());
         }
         if (req.revisionBase() != null) {
-            userContent.append("\n【玩家原始编程需求】").append(req.revisionBase().originalPrompt());
-            userContent.append("\n【上一版已生成程序 JSON】\n").append(req.revisionBase().rawPlanJson());
-            userContent.append("\n【玩家本次修改建议】").append(req.revisionSuggestion());
-            userContent.append("\n请严格依据修改建议修订上述积木程序，并输出新的完整合法 JSON 对象。");
+            userContent.append("\n[Original Programming Request]\n").append(req.revisionBase().originalPrompt());
+            userContent.append("\n[Previous Program JSON]\n").append(req.revisionBase().rawPlanJson());
+            userContent.append("\n[Player Revision Request]\n").append(req.revisionSuggestion());
+            userContent.append("\nRevise the block program above strictly according to the revision request and return ONLY a new complete valid JSON object. ")
+                .append(langRule);
         } else {
-            userContent.append("\n【玩家编程需求】").append(req.userPrompt());
+            userContent.append("\n[Player Programming Request]\n").append(req.userPrompt());
         }
         messages.add(chatMsg("user", userContent.toString()));
 
@@ -664,7 +761,7 @@ public final class AiAssistantClient {
         for (int round = 0; round <= maxRepairs; round++) {
             if (isStale(req.generation())) return;
             if (round > 0) {
-                busyStatus = "积木校验未通过，AI 自动修复第 " + round + "/" + maxRepairs + " 轮…";
+                busyStatus = tr("gui.biocomputer_maid_bridge.ai.status_repair_biocomputer", round, maxRepairs);
                 Minecraft.getInstance().execute(() -> refreshPhoneScreen(false));
             }
             String content = callChatCompletions(messages);
@@ -673,13 +770,15 @@ public final class AiAssistantClient {
             String cleaned = stripCodeFence(content);
 
             String summary = "";
-            String presetName = "AI自建方案";
+            String presetName = tr("gui.biocomputer_maid_bridge.ai.default_preset_name");
             String programJson = "";
             String validationErr = null;
 
             try {
                 JsonObject obj = JsonParser.parseString(cleaned).getAsJsonObject();
-                summary = obj.has("summary") ? obj.get("summary").getAsString() : "已生成能工智人积木程序";
+                summary = obj.has("summary")
+                    ? obj.get("summary").getAsString()
+                    : tr("gui.biocomputer_maid_bridge.ai.default_biocomputer_summary");
                 if (obj.has("presetName") && !obj.get("presetName").getAsString().isBlank()) {
                     presetName = PhoneSyncPayloads.truncateForPacket(obj.get("presetName").getAsString().trim(), 48);
                 }
@@ -688,10 +787,10 @@ public final class AiAssistantClient {
                 } else if (obj.has("format") && obj.has("commands")) {
                     programJson = GSON.toJson(obj);
                 } else {
-                    validationErr = "JSON 缺少 program 对象字段";
+                    validationErr = tr("gui.biocomputer_maid_bridge.ai.err_missing_program_field");
                 }
             } catch (Exception e) {
-                validationErr = "返回内容无法解析为 JSON：" + e.getMessage();
+                validationErr = tr("gui.biocomputer_maid_bridge.ai.err_unparseable_json", e.getMessage());
             }
 
             if (validationErr == null) {
@@ -701,7 +800,7 @@ public final class AiAssistantClient {
             if (validationErr == null) {
                 if (isStale(req.generation())) return;
                 String basePrompt = req.revisionBase() != null
-                    ? (req.revisionBase().originalPrompt() + "（修订：" + req.revisionSuggestion() + "）")
+                    ? (req.revisionBase().originalPrompt() + " (Revision: " + req.revisionSuggestion() + ")")
                     : req.userPrompt();
                 AiDraft draft = new AiDraft(
                     req.contactKey(), false, summary, programJson, presetName, List.of(), round, true,
@@ -711,9 +810,13 @@ public final class AiAssistantClient {
                 busy = false;
                 busyStatus = "";
                 String badge = round > 0
-                    ? ("✓ 校验通过（自动修复 " + round + " 轮）· 请在下方确认写入或点击修改方案")
-                    : "✓ 积木校验通过 · 请在下方选择「写入并启动 / 仅写入 / 存为预设 / 修改方案」";
-                appendLocalMessage(req.contactKey(), false, "【AI 编程助手】", summary, badge, false);
+                    ? tr("gui.biocomputer_maid_bridge.ai.badge_repaired", round)
+                    : tr("gui.biocomputer_maid_bridge.ai.badge_ready");
+                appendLocalMessage(
+                    req.contactKey(), false,
+                    tr("gui.biocomputer_maid_bridge.ai.sender_coder"),
+                    summary, badge, false
+                );
                 playFeedbackSound(false);
                 return;
             }
@@ -721,15 +824,17 @@ public final class AiAssistantClient {
             if (round < maxRepairs) {
                 messages.add(chatMsg("assistant", content));
                 messages.add(chatMsg("user",
-                    "程序校验失败，精确报错：" + validationErr
-                        + "\n请严格修复上述错误，只输出修正后的完整 JSON 对象（不要输出解释）。"));
+                    "Program validation failed with exact error: " + validationErr
+                        + "\nFix the error strictly and return ONLY the corrected complete JSON object (no extra explanation). "
+                        + langRule));
             } else {
                 if (isStale(req.generation())) return;
                 busy = false;
                 busyStatus = "";
                 appendLocalMessage(
-                    req.contactKey(), false, "【AI 编程助手】",
-                    "经过 " + maxRepairs + " 轮自动修复仍未通过校验：" + validationErr,
+                    req.contactKey(), false,
+                    tr("gui.biocomputer_maid_bridge.ai.sender_coder"),
+                    tr("gui.biocomputer_maid_bridge.ai.err_repair_exhausted", maxRepairs, validationErr),
                     "", true
                 );
                 playFeedbackSound(true);
@@ -746,13 +851,13 @@ public final class AiAssistantClient {
         Set<String> allowedOps
     ) {
         if (programJson == null || programJson.isBlank()) {
-            return "program JSON 为空";
+            return tr("gui.biocomputer_maid_bridge.ai.err_program_empty");
         }
         JsonElement rawRoot;
         try {
             rawRoot = JsonParser.parseString(programJson);
         } catch (Exception e) {
-            return "program 不是合法 JSON：" + e.getMessage();
+            return tr("gui.biocomputer_maid_bridge.ai.err_program_invalid_json", e.getMessage());
         }
         String semanticErr = checkRawProgramSemantics(rawRoot);
         if (semanticErr != null) {
@@ -776,8 +881,7 @@ public final class AiAssistantClient {
         JsonObject obj = el.getAsJsonObject();
 
         if (obj.has("op") && obj.has("type")) {
-            return "积木 '" + obj.get("op").getAsString() + "' 同时包含 'op' 和 'type' 字段，解析器会忽略 'op' 并退化为字面量！"
-                + "请删除嵌套积木对象上的 'type' 和 'value' 字段，仅保留 op / shape / mode / inputs。";
+            return tr("gui.biocomputer_maid_bridge.ai.err_op_and_type", obj.get("op").getAsString());
         }
 
         if (obj.has("op") && obj.get("op").isJsonPrimitive()) {
@@ -787,8 +891,7 @@ public final class AiAssistantClient {
                 if (obj.has("inputs") && obj.get("inputs").isJsonArray() && !obj.getAsJsonArray("inputs").isEmpty()) {
                     JsonElement cond = obj.getAsJsonArray("inputs").get(0);
                     if (cond.isJsonObject() && cond.getAsJsonObject().has("type") && !cond.getAsJsonObject().has("op")) {
-                        return "条件语句 '" + op + "' 的条件输入是常量布尔字面量（会造成无条件循环刷屏或永不触发）！"
-                            + "请必须在此处嵌套一个真正的 boolean 积木对象（例如 {\"op\":\"biocomputer_maid_bridge:maid_dispatch/wish_received\",\"shape\":\"boolean\",\"inputs\":[{\"type\":\"text\",\"value\":\"愿望名\"}]}），且不要带 type 字段！";
+                        return tr("gui.biocomputer_maid_bridge.ai.err_const_bool_cond", op);
                     }
                 }
             }
@@ -834,7 +937,7 @@ public final class AiAssistantClient {
 
         String requestPayload = GSON.toJson(body);
         if (requestPayload.getBytes(StandardCharsets.UTF_8).length > MAX_REPAIR_HISTORY_CHARS) {
-            throw new IllegalStateException("请求上下文体积超限，请精简提示词或降低自动修复轮数");
+            throw new IllegalStateException(tr("gui.biocomputer_maid_bridge.ai.err_payload_too_large"));
         }
 
         HttpRequest.Builder rb = HttpRequest.newBuilder(URI.create(endpoint))
@@ -855,10 +958,10 @@ public final class AiAssistantClient {
             resp = httpFuture.get(timeout + 5L, TimeUnit.SECONDS);
         } catch (CancellationException | InterruptedException e) {
             httpFuture.cancel(true);
-            throw new IllegalStateException("请求已取消");
+            throw new IllegalStateException(tr("gui.biocomputer_maid_bridge.ai.err_cancelled"));
         } catch (TimeoutException e) {
             httpFuture.cancel(true);
-            throw new IllegalStateException("请求超时（" + timeout + " 秒）");
+            throw new IllegalStateException(tr("gui.biocomputer_maid_bridge.ai.err_timeout", timeout));
         } catch (ExecutionException e) {
             Throwable cause = e.getCause() != null ? e.getCause() : e;
             throw new IllegalStateException(cause.getMessage() == null ? cause.getClass().getSimpleName() : cause.getMessage());
@@ -870,7 +973,7 @@ public final class AiAssistantClient {
         int status = resp.statusCode();
         if (status == 401 || status == 403) {
             closeQuietly(resp.body());
-            throw new IllegalStateException("HTTP " + status + "：鉴权失败，请检查 API Key 或接口权限");
+            throw new IllegalStateException(tr("gui.biocomputer_maid_bridge.ai.err_http_auth", status));
         }
         String raw = readBodyWithLimit(resp, MAX_HTTP_RESPONSE_BYTES);
         if (status < 200 || status >= 300) {
@@ -882,15 +985,15 @@ public final class AiAssistantClient {
         JsonObject root = JsonParser.parseString(raw).getAsJsonObject();
         JsonArray choices = root.getAsJsonArray("choices");
         if (choices == null || choices.isEmpty()) {
-            throw new IllegalStateException("接口未返回 choices");
+            throw new IllegalStateException(tr("gui.biocomputer_maid_bridge.ai.err_no_choices"));
         }
         JsonObject msgObj = choices.get(0).getAsJsonObject().getAsJsonObject("message");
         if (msgObj == null || !msgObj.has("content")) {
-            throw new IllegalStateException("接口响应缺少 message.content");
+            throw new IllegalStateException(tr("gui.biocomputer_maid_bridge.ai.err_no_content"));
         }
         String content = msgObj.get("content").getAsString();
         if (content.length() > MAX_AI_CONTENT_CHARS) {
-            throw new IllegalStateException("AI 回复体积超限（>" + (MAX_AI_CONTENT_CHARS / 1024) + "KB）");
+            throw new IllegalStateException(tr("gui.biocomputer_maid_bridge.ai.err_reply_too_large", MAX_AI_CONTENT_CHARS / 1024));
         }
         return content;
     }
@@ -922,7 +1025,7 @@ public final class AiAssistantClient {
         long contentLength = resp.headers().firstValueAsLong("Content-Length").orElse(-1L);
         if (contentLength > maxBytes) {
             closeQuietly(resp.body());
-            throw new IOException("响应体积超限（超过 " + (maxBytes / (1024 * 1024)) + " MiB）");
+            throw new IOException(tr("gui.biocomputer_maid_bridge.ai.err_response_too_large", maxBytes / (1024 * 1024)));
         }
         try (InputStream in = resp.body()) {
             if (in == null) return "";
@@ -933,7 +1036,7 @@ public final class AiAssistantClient {
             while ((n = in.read(buf)) != -1) {
                 total += n;
                 if (total > maxBytes) {
-                    throw new IOException("响应体积超限（超过 " + (maxBytes / (1024 * 1024)) + " MiB）");
+                    throw new IOException(tr("gui.biocomputer_maid_bridge.ai.err_response_too_large", maxBytes / (1024 * 1024)));
                 }
                 out.write(buf, 0, n);
             }
@@ -991,10 +1094,11 @@ public final class AiAssistantClient {
     private static String summarizeStationActions(List<PlannedStationAction> actions) {
         List<String> parts = new ArrayList<>();
         for (PlannedStationAction a : actions) {
-            String name = a.command().displayName();
+            String key = "gui.biocomputer_maid_bridge.station_cmd." + a.command().name().toLowerCase(Locale.ROOT);
+            String name = I18n.exists(key) ? tr(key) : a.command().displayName();
             if (a.command() == PhoneSyncPayloads.StationCommand.FARM_SETUP
                 && a.extraArg() != null && a.extraArg().toLowerCase(Locale.ROOT).contains("irrigate")) {
-                name += "(含水源)";
+                name += tr("gui.biocomputer_maid_bridge.ai.action_irrigate_suffix");
             }
             parts.add(name);
         }

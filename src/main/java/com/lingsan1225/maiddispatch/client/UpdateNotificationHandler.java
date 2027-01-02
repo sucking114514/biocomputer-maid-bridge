@@ -8,6 +8,7 @@ import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.network.chat.ClickEvent;
 import net.minecraft.network.chat.Component;
 import net.minecraft.network.chat.HoverEvent;
+import net.minecraft.network.chat.MutableComponent;
 import net.neoforged.api.distmarker.Dist;
 import net.neoforged.bus.api.SubscribeEvent;
 import net.neoforged.fml.ModContainer;
@@ -23,7 +24,7 @@ import org.jetbrains.annotations.Nullable;
 
 import java.net.URI;
 import java.net.URISyntaxException;
-import java.util.Map;
+import java.util.Locale;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
@@ -40,9 +41,11 @@ public final class UpdateNotificationHandler {
     private static final AtomicBoolean NOTIFIED_THIS_SESSION = new AtomicBoolean(false);
     private static final int PENDING_POLL_INTERVAL_TICKS = 40;
     private static final int PENDING_MAX_POLL_ATTEMPTS = 90;
-    private static final int MAX_SUMMARY_LENGTH = 120;
     private static final String FALLBACK_URL =
         "https://www.curseforge.com/minecraft/mc-mods/maid-dispatch-hub";
+    private static final String ZH_FALLBACK_PREFIX = "§6[Maid Dispatch Hub] §f已更新至 §a";
+    private static final String ZH_FALLBACK_LINK = "§b§n[前往 CurseForge 下载]";
+    private static final String ZH_FALLBACK_HOVER = "点击打开 CurseForge 页面查看更新详情";
 
     private static int pendingPollCountdown = -1;
     private static int pendingRemainingAttempts = 0;
@@ -63,7 +66,7 @@ public final class UpdateNotificationHandler {
         }
         VersionChecker.CheckResult result = VersionChecker.getResult(info);
         if (isOutdatedStatus(result)) {
-            tryNotify(event.getPlayer(), info, result);
+            tryNotify(event.getPlayer(), result);
         } else if (result != null && result.status() == VersionChecker.Status.PENDING) {
             pendingPollCountdown = PENDING_POLL_INTERVAL_TICKS;
             pendingRemainingAttempts = PENDING_MAX_POLL_ATTEMPTS;
@@ -100,7 +103,7 @@ public final class UpdateNotificationHandler {
         VersionChecker.CheckResult result = VersionChecker.getResult(info);
         if (isOutdatedStatus(result)) {
             clearPendingPoll();
-            tryNotify(player, info, result);
+            tryNotify(player, result);
         } else if (result != null && result.status() == VersionChecker.Status.PENDING && pendingRemainingAttempts > 0) {
             pendingPollCountdown = PENDING_POLL_INTERVAL_TICKS;
         } else {
@@ -145,7 +148,6 @@ public final class UpdateNotificationHandler {
 
     private static void tryNotify(
         @Nullable LocalPlayer player,
-        IModInfo info,
         VersionChecker.CheckResult result
     ) {
         if (player == null || !isOutdatedStatus(result)) {
@@ -157,27 +159,26 @@ public final class UpdateNotificationHandler {
         }
         try {
             String targetVersion = target.toString();
-            String currentVersion = info.getVersion().toString();
             if (targetVersion == null || targetVersion.isBlank()) {
                 return;
             }
-            String summary = extractSummary(result, target, targetVersion);
             String url = resolveDownloadUrl(result.url());
+            boolean useChineseFallback = shouldUseChineseFallback();
 
-            Component hoverText = summary.isEmpty()
-                ? Component.translatable("message.biocomputer_maid_bridge.update_hover_no_summary")
-                : Component.translatable("message.biocomputer_maid_bridge.update_hover", summary);
+            Component hoverText = useChineseFallback
+                ? Component.literal(ZH_FALLBACK_HOVER)
+                : Component.translatable("message.biocomputer_maid_bridge.update_hover_no_summary");
 
-            Component link = Component.translatable("message.biocomputer_maid_bridge.update_link")
+            MutableComponent link = (useChineseFallback
+                ? Component.literal(ZH_FALLBACK_LINK)
+                : Component.translatable("message.biocomputer_maid_bridge.update_link"))
                 .withStyle(style -> style
                     .withClickEvent(new ClickEvent(ClickEvent.Action.OPEN_URL, url))
                     .withHoverEvent(new HoverEvent(HoverEvent.Action.SHOW_TEXT, hoverText)));
 
-            Component message = Component.translatable(
-                    "message.biocomputer_maid_bridge.update_available",
-                    targetVersion,
-                    currentVersion
-                )
+            MutableComponent message = (useChineseFallback
+                ? Component.literal(ZH_FALLBACK_PREFIX + targetVersion)
+                : Component.translatable("message.biocomputer_maid_bridge.update_available", targetVersion))
                 .append(Component.literal(" "))
                 .append(link);
 
@@ -190,48 +191,21 @@ public final class UpdateNotificationHandler {
         }
     }
 
-    private static String extractSummary(
-        VersionChecker.CheckResult result,
-        ComparableVersion target,
-        String targetVersion
-    ) {
-        Map<ComparableVersion, String> changes = result.changes();
-        if (changes == null || changes.isEmpty()) {
-            return "";
+    /**
+     * 模组当前仅维护 zh_cn 与 en_us 两套语言文件；在繁中（zh_tw/zh_hk）、文言文（lzh）或其他 zh_ 变体下
+     * Minecraft 会默认回退至 en_us，因此显式切回中文精简提示，其余语言一律走本地化键（命中 zh_cn 或 en_us）。
+     */
+    private static boolean shouldUseChineseFallback() {
+        Minecraft mc = Minecraft.getInstance();
+        if (mc == null || mc.getLanguageManager() == null) {
+            return false;
         }
-        String matched = null;
-        String fallbackLast = null;
-        for (Map.Entry<ComparableVersion, String> entry : changes.entrySet()) {
-            String cleaned = normalizeSummary(entry.getValue());
-            if (cleaned.isEmpty()) {
-                continue;
-            }
-            fallbackLast = cleaned;
-            ComparableVersion key = entry.getKey();
-            if (key != null && (targetVersion.equals(key.toString()) || key.compareTo(target) == 0)) {
-                matched = cleaned;
-            }
+        String selected = mc.getLanguageManager().getSelected();
+        if (selected == null || selected.isBlank()) {
+            return false;
         }
-        String chosen = matched != null ? matched : (fallbackLast != null ? fallbackLast : "");
-        return truncateSummary(chosen);
-    }
-
-    private static String normalizeSummary(@Nullable String raw) {
-        if (raw == null || raw.isBlank()) {
-            return "";
-        }
-        return raw.replaceAll("\\s+", " ").trim();
-    }
-
-    private static String truncateSummary(String text) {
-        if (text.length() <= MAX_SUMMARY_LENGTH) {
-            return text;
-        }
-        int end = MAX_SUMMARY_LENGTH;
-        if (end > 0 && Character.isHighSurrogate(text.charAt(end - 1))) {
-            end--;
-        }
-        return text.substring(0, end) + "…";
+        String code = selected.toLowerCase(Locale.ROOT);
+        return !"zh_cn".equals(code) && ("lzh".equals(code) || code.startsWith("zh_"));
     }
 
     private static String resolveDownloadUrl(@Nullable String rawUrl) {

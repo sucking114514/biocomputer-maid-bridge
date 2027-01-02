@@ -4,6 +4,7 @@ import com.lingsan1225.maiddispatch.BiocomputerMaidBridge;
 import com.lingsan1225.maiddispatch.block.AlertState;
 import com.lingsan1225.maiddispatch.block.MaidRestStationBlock;
 import com.lingsan1225.maiddispatch.block.MaidRestStationBlockEntity;
+import com.lingsan1225.maiddispatch.phone.StationNames;
 import com.mojang.blaze3d.vertex.PoseStack;
 import com.mojang.blaze3d.vertex.VertexConsumer;
 import com.mojang.math.Axis;
@@ -32,6 +33,7 @@ public class MaidRestStationRenderer implements BlockEntityRenderer<MaidRestStat
     private static final ResourceLocation WHITE_TEX = ResourceLocation.fromNamespaceAndPath(
         BiocomputerMaidBridge.MOD_ID, "textures/misc/white.png"
     );
+    private static final int LED_TITLE_MAX_WIDTH = 68;
 
     private final Font font;
 
@@ -91,8 +93,11 @@ public class MaidRestStationRenderer implements BlockEntityRenderer<MaidRestStat
             case NONE -> 0xB8F5DF;
         };
 
-        String title = be.getStationName();
-        if (title.length() > 10) title = title.substring(0, 9) + "..";
+        String title = StationNames.displayString(be.getStationName());
+        if (font.width(title) > LED_TITLE_MAX_WIDTH) {
+            int ellipsisW = font.width("..");
+            title = font.plainSubstrByWidth(title, Math.max(0, LED_TITLE_MAX_WIDTH - ellipsisW)).trim() + "..";
+        }
 
         String line2 = switch (alert) {
             case FULL -> Component.translatable("screen.biocomputer_maid_bridge.led_full").getString();

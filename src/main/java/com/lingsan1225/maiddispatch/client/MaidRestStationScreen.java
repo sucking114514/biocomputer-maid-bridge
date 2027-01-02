@@ -13,7 +13,10 @@ import com.lingsan1225.maiddispatch.menu.StationSyncPayloads.Action;
 import com.lingsan1225.maiddispatch.menu.StationSyncPayloads.StationActionPayload;
 import com.lingsan1225.maiddispatch.menu.StationSyncPayloads.StationArmoryTemplatePayload;
 import com.lingsan1225.maiddispatch.menu.StationSyncPayloads.StationFilterTemplatePayload;
+import com.lingsan1225.maiddispatch.phone.StationNames;
 import com.github.tartaricacid.touhoulittlemaid.entity.passive.EntityMaid;
+import net.minecraft.ChatFormatting;
+import net.minecraft.Util;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.components.Button;
@@ -23,6 +26,8 @@ import net.minecraft.client.gui.screens.inventory.AbstractContainerScreen;
 import net.minecraft.client.gui.screens.inventory.InventoryScreen;
 import net.minecraft.client.renderer.Rect2i;
 import net.minecraft.client.resources.language.I18n;
+import net.minecraft.core.HolderLookup;
+import net.minecraft.core.RegistryAccess;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.ListTag;
 import net.minecraft.nbt.Tag;
@@ -33,6 +38,7 @@ import net.minecraft.world.entity.player.Inventory;
 import net.minecraft.world.inventory.Slot;
 import net.minecraft.world.item.ItemStack;
 import net.neoforged.neoforge.network.PacketDistributor;
+import org.jetbrains.annotations.Nullable;
 import org.joml.Quaternionf;
 import org.joml.Vector3f;
 
@@ -56,11 +62,14 @@ import java.util.UUID;
 public class MaidRestStationScreen extends AbstractContainerScreen<MaidRestStationMenu> {
     private static final List<String> IO_TAG_PRESETS = StandardIoTag.PRESETS;
 
-    private EditBox stationNameBox;
-    private EditBox armoryTagBox;
-    private EditBox factoryFrogBox;
-    private final EditBox[] ioTagBoxes = new EditBox[MaidRestStationBlockEntity.IO_SLOT_COUNT];
+    private ScrollingEditBox stationNameBox;
+    private ScrollingEditBox armoryTagBox;
+    private ScrollingEditBox factoryFrogBox;
+    private final ScrollingEditBox[] ioTagBoxes = new ScrollingEditBox[MaidRestStationBlockEntity.IO_SLOT_COUNT];
     private final String[] customIoTagMemory = new String[MaidRestStationBlockEntity.IO_SLOT_COUNT];
+    private long tabOpenedMs = Util.getMillis();
+    private long stationNameScrollStartMs = Util.getMillis();
+    private String lastStationNameForScroll = "";
     private int maidScrollOffset = 0;
     private int queueScrollOffset = 0;
     private int accessScrollOffset = 0;
@@ -69,25 +78,39 @@ public class MaidRestStationScreen extends AbstractContainerScreen<MaidRestStati
     private static final int MATRIX_X = 18;
     private static final int MATRIX_Y = 70;
     private static final int CELL_SIZE = 15;
-    private static final int HANDS_X = 118;
+    private static final int HANDS_X = 122;
     private static final int HANDS_Y = 70;
 
     // Tab 3 的 9 格防误存幽灵过滤槽坐标（3×3，相对于 leftPos, topPos）
-    private static final int FILTER_GHOST_X = 211;
+    private static final int FILTER_GHOST_X = 245;
     private static final int FILTER_GHOST_Y = 89;
     private static final int FILTER_GHOST_STEP = 20;
 
-    // Tab 5「跃迁支援」的 6+1 格装备幽灵模板槽坐标（相对于 leftPos, topPos）
-    private static final int ARMORY_TPL_START_X = 20;
+    // Tab 5「跃迁支援」的 6+1 格装备幽灵模板槽与控件坐标（相对于 leftPos, topPos）
+    private static final int ARMORY_TPL_START_X = 29;
     private static final int ARMORY_TPL_Y = 140;
-    private static final int ARMORY_TPL_STEP_X = 38;
-    private static final int LOST_ARMORY_BADGE_X = 220;
+    private static final int ARMORY_TPL_STEP_X = 44;
+    private static final int SUPPORT_COUNT_MINUS_X = 152;
+    private static final int SUPPORT_COUNT_PLUS_X = 198;
+    private static final int SUPPORT_RIGHT_BTN_X = 220;
+    private static final int SUPPORT_RIGHT_BTN_W = 104;
+    private static final int WARP_STATUS_MAX_W = SUPPORT_COUNT_MINUS_X - 42 - 4;
+    private static final int LOST_ARMORY_BADGE_X = 258;
     private static final int LOST_ARMORY_BADGE_Y = 123;
-    private static final int LOST_ARMORY_BADGE_W = 62;
+    private static final int LOST_ARMORY_BADGE_W = 66;
     private static final int LOST_ARMORY_BADGE_H = 12;
-    private static final int IO_HELP_ICON_X = 252;
+
+    // Tab 2「隙间」与 Tab 4「工厂」宽版两列共享参数（相对于 leftPos, topPos）
+    private static final int IO_TAG_BOX_WIDTH = 106;
+    private static final int IO_HELP_ICON_X = 307;
     private static final int IO_HELP_ICON_Y = 163;
     private static final int IO_HELP_ICON_SIZE = 16;
+    private static final int FACTORY_SUMMARY_MAX_W = 128;
+
+    // Tab 6「权限」模式按钮与管理员名可用宽度（相对于 leftPos, topPos）
+    private static final int ACCESS_MODE_BTN_X = 214;
+    private static final int ACCESS_MODE_BTN_W = 112;
+    private static final int ACCESS_ADMIN_MAX_W = ACCESS_MODE_BTN_X - 16 - 8;
 
     public MaidRestStationScreen(MaidRestStationMenu menu, Inventory playerInventory, Component title) {
         super(menu, playerInventory, title);
@@ -98,6 +121,8 @@ public class MaidRestStationScreen extends AbstractContainerScreen<MaidRestStati
     @Override
     protected void init() {
         super.init();
+        this.tabOpenedMs = Util.getMillis();
+        this.stationNameScrollStartMs = this.tabOpenedMs;
         this.menu.setSnapshotListener(this::onSnapshotUpdated);
         rebuildDynamicWidgets();
     }
@@ -121,9 +146,12 @@ public class MaidRestStationScreen extends AbstractContainerScreen<MaidRestStati
     private void syncUnfocusedEditBoxesFromSnapshot() {
         CompoundTag snap = menu.getSnapshot();
         if (stationNameBox != null && !stationNameBox.isFocused()) {
-            String curName = snap.getString("StationName");
+            String curName = StationNames.displayString(snap.getString("StationName"));
             if (!curName.equals(stationNameBox.getValue())) {
+                lastStationNameForScroll = curName;
+                stationNameScrollStartMs = Util.getMillis();
                 stationNameBox.setValue(curName);
+                stationNameBox.setScrollStartMs(stationNameScrollStartMs);
             }
         }
         int tab = menu.getActiveTab();
@@ -179,27 +207,39 @@ public class MaidRestStationScreen extends AbstractContainerScreen<MaidRestStati
         int y = this.topPos;
 
         // 顶部站名框 + 保存钮
-        String curName = snap.getString("StationName");
-        stationNameBox = new EditBox(this.font, x + 12, y + 9, 122, 14, Component.translatable("gui.biocomputer_maid_bridge.station_name"));
+        String curName = StationNames.displayString(snap.getString("StationName"));
+        if (!curName.equals(lastStationNameForScroll)) {
+            lastStationNameForScroll = curName;
+            stationNameScrollStartMs = Util.getMillis();
+        }
+        stationNameBox = new ScrollingEditBox(this.font, x + 12, y + 9, 154, 14, Component.translatable("gui.biocomputer_maid_bridge.station_name"));
         stationNameBox.setMaxLength(32);
         stationNameBox.setValue(curName);
+        stationNameBox.setScrollStartMs(stationNameScrollStartMs);
         addRenderableWidget(stationNameBox);
 
         addRenderableWidget(Button.builder(Component.translatable("gui.biocomputer_maid_bridge.save"), b ->
-            sendAction(Action.SET_NAME, 0, stationNameBox.getValue(), "")
-        ).bounds(x + 138, y + 8, 36, 16).build());
+            sendAction(Action.SET_NAME, 0, StationNames.toCanonicalInput(stationNameBox.getValue()), "")
+        ).bounds(x + 170, y + 8, 40, 16).build());
 
         // 告警清除按钮（仅告警时显示，悬停展示告警详情含军械遗失/未还明细）
         AlertState alert = parseAlert(snap.getString("AlertState"));
         if (alert.isAlerting()) {
             Button clearAlertBtn = Button.builder(Component.translatable("gui.biocomputer_maid_bridge.clear_alert"), b ->
                 sendAction(Action.CLEAR_ALERT, 0, "", "")
-            ).bounds(x + 180, y + 8, 102, 16).build();
-            String alertDetail = snap.getString("AlertDetail");
+            ).bounds(x + 216, y + 8, 112, 16).build();
+            HolderLookup.Provider registries = resolveClientRegistries();
+            Component alertDetailComp = parseComponentJson(snap.getString("AlertDetailJson"), registries);
+            if (alertDetailComp == null) {
+                String legacyDetail = snap.getString("AlertDetail");
+                if (!legacyDetail.isBlank()) {
+                    alertDetailComp = Component.literal(legacyDetail);
+                }
+            }
             Component alertTypeName = Component.translatable("gui.biocomputer_maid_bridge.alert_type." + alert.getSerializedName());
-            Component tip = alertDetail.isBlank()
+            Component tip = (alertDetailComp == null || alertDetailComp.getString().isBlank())
                 ? Component.translatable("gui.biocomputer_maid_bridge.clear_alert_tip_simple", alertTypeName)
-                : Component.translatable("gui.biocomputer_maid_bridge.clear_alert_tip_detail", alertTypeName, alertDetail);
+                : Component.translatable("gui.biocomputer_maid_bridge.clear_alert_tip_detail", alertTypeName, alertDetailComp);
             clearAlertBtn.setTooltip(Tooltip.create(tip));
             addRenderableWidget(clearAlertBtn);
         }
@@ -232,8 +272,8 @@ public class MaidRestStationScreen extends AbstractContainerScreen<MaidRestStati
             final int tabIdx = tabIds[i];
             int row = i / 4;
             int col = i % 4;
-            int btnW = 69;
-            int bx = x + 6 + col * (btnW + 2);
+            int btnW = 79;
+            int bx = x + 9 + col * (btnW + 2);
             int by = y + 27 + row * 17;
             Button tb = Button.builder(tabLabels[i], b -> switchTab(tabIdx))
                 .bounds(bx, by, btnW, 15)
@@ -260,7 +300,7 @@ public class MaidRestStationScreen extends AbstractContainerScreen<MaidRestStati
 
         Button clearBtn = Button.builder(Component.translatable("gui.biocomputer_maid_bridge.clear_queue"), b ->
             sendAction(Action.CLEAR_QUEUE, 0, "", "")
-        ).bounds(x + 206, y + 68, 76, 16).build();
+        ).bounds(x + 246, y + 68, 80, 16).build();
         clearBtn.active = !queue.isEmpty();
         addRenderableWidget(clearBtn);
 
@@ -271,10 +311,10 @@ public class MaidRestStationScreen extends AbstractContainerScreen<MaidRestStati
         if (queue.size() > visibleRows) {
             addRenderableWidget(Button.builder(Component.literal("▲"), b -> {
                 if (queueScrollOffset > 0) { queueScrollOffset--; rebuildDynamicWidgets(); }
-            }).bounds(x + 268, y + 90, 16, 16).build());
+            }).bounds(x + 312, y + 90, 16, 16).build());
             addRenderableWidget(Button.builder(Component.literal("▼"), b -> {
                 if (queueScrollOffset < maxOffset) { queueScrollOffset++; rebuildDynamicWidgets(); }
-            }).bounds(x + 268, y + 244, 16, 16).build());
+            }).bounds(x + 312, y + 244, 16, 16).build());
         }
 
         for (int row = 0; row < visibleRows; row++) {
@@ -286,7 +326,7 @@ public class MaidRestStationScreen extends AbstractContainerScreen<MaidRestStati
 
             addRenderableWidget(Button.builder(Component.translatable("gui.biocomputer_maid_bridge.cancel_task"), b ->
                 sendAction(Action.CANCEL_QUEUE_ITEM, queueIdx, "", "")
-            ).bounds(x + 224, ry + 7, 38, 16).build());
+            ).bounds(x + 260, ry + 7, 46, 16).build());
         }
     }
 
@@ -295,17 +335,17 @@ public class MaidRestStationScreen extends AbstractContainerScreen<MaidRestStati
         Component policyText = Component.translatable("gui.biocomputer_maid_bridge.policy." + policy.getSerializedName());
         addRenderableWidget(Button.builder(policyText, b ->
             sendAction(Action.CYCLE_POLICY, 0, "", "")
-        ).bounds(x + 12, y + 68, 44, 16).build());
+        ).bounds(x + 12, y + 68, 50, 16).build());
 
         addRenderableWidget(Button.builder(Component.translatable("gui.biocomputer_maid_bridge.recall_all"), b ->
             sendAction(Action.RECALL_ALL, 0, "", "")
-        ).bounds(x + 60, y + 68, 56, 16).build());
+        ).bounds(x + 66, y + 68, 62, 16).build());
 
         boolean shearOn = snap.getBoolean("ShearFoliage");
         addRenderableWidget(Button.builder(
             Component.translatable(shearOn ? "gui.biocomputer_maid_bridge.shear_foliage_on" : "gui.biocomputer_maid_bridge.shear_foliage_off"),
             b -> sendAction(Action.TOGGLE_SHEAR_FOLIAGE, 0, "", "")
-        ).bounds(x + 120, y + 68, 56, 16).build());
+        ).bounds(x + 132, y + 68, 64, 16).build());
 
         ListTag maids = snap.getList("Maids", Tag.TAG_COMPOUND);
         int visibleRows = 5;
@@ -315,10 +355,10 @@ public class MaidRestStationScreen extends AbstractContainerScreen<MaidRestStati
         if (maids.size() > visibleRows) {
             addRenderableWidget(Button.builder(Component.literal("▲"), b -> {
                 if (maidScrollOffset > 0) { maidScrollOffset--; rebuildDynamicWidgets(); }
-            }).bounds(x + 268, y + 90, 16, 16).build());
+            }).bounds(x + 312, y + 90, 16, 16).build());
             addRenderableWidget(Button.builder(Component.literal("▼"), b -> {
                 if (maidScrollOffset < maxOffset) { maidScrollOffset++; rebuildDynamicWidgets(); }
-            }).bounds(x + 268, y + 244, 16, 16).build());
+            }).bounds(x + 312, y + 244, 16, 16).build());
         }
 
         for (int row = 0; row < visibleRows; row++) {
@@ -331,20 +371,20 @@ public class MaidRestStationScreen extends AbstractContainerScreen<MaidRestStati
 
             addRenderableWidget(Button.builder(Component.literal("↑"), b ->
                 sendAction(Action.MOVE_MAID_UP, 0, "", uuidStr)
-            ).bounds(x + 162, ry + 8, 16, 16).build());
+            ).bounds(x + 192, ry + 8, 16, 16).build());
 
             addRenderableWidget(Button.builder(Component.literal("↓"), b ->
                 sendAction(Action.MOVE_MAID_DOWN, 0, "", uuidStr)
-            ).bounds(x + 180, ry + 8, 16, 16).build());
+            ).bounds(x + 210, ry + 8, 16, 16).build());
 
             addRenderableWidget(Button.builder(Component.translatable("gui.biocomputer_maid_bridge.recall_one"), b ->
                 sendAction(Action.RECALL_MAID, 0, "", uuidStr)
-            ).bounds(x + 198, ry + 8, 32, 16).build());
+            ).bounds(x + 228, ry + 8, 42, 16).build());
 
             Button invBtn = Button.builder(Component.translatable("gui.biocomputer_maid_bridge.open_inv"), b -> {
                 ClientSetup.markPendingStationReturn(menu.getStationPos());
                 sendAction(Action.OPEN_MAID_INV, 0, "", uuidStr);
-            }).bounds(x + 232, ry + 8, 32, 16).build();
+            }).bounds(x + 272, ry + 8, 34, 16).build();
             invBtn.active = loaded;
             addRenderableWidget(invBtn);
         }
@@ -356,22 +396,23 @@ public class MaidRestStationScreen extends AbstractContainerScreen<MaidRestStati
             final int slotIdx = i;
             int col = i / 3;
             int row = i % 3;
-            int bx = x + 42 + col * 136;
+            int bx = x + MaidRestStationMenu.TWO_COL_SLOT_X + 22 + col * MaidRestStationMenu.TWO_COL_STEP_X;
             int by = y + 75 + row * 30;
 
             Component hintComp = Component.translatable(col == 0
                 ? "gui.biocomputer_maid_bridge.io_tag_hint_left"
                 : "gui.biocomputer_maid_bridge.io_tag_hint_right");
-            EditBox box = new EditBox(this.font, bx, by, 76, 14, hintComp);
+            ScrollingEditBox box = new ScrollingEditBox(this.font, bx, by, IO_TAG_BOX_WIDTH, 14, hintComp);
             box.setMaxLength(StandardIoTag.MAX_TAG_LENGTH);
             box.setHint(hintComp);
             box.setValue(StandardIoTag.displayLabel(i < tags.size() ? tags.getString(i) : ""));
+            box.setScrollStartMs(tabOpenedMs);
             ioTagBoxes[i] = box;
             addRenderableWidget(box);
 
             addRenderableWidget(Button.builder(Component.literal("✓"), b ->
                 sendAction(Action.SET_IO_TAG, slotIdx, StandardIoTag.normalizeForStorage(ioTagBoxes[slotIdx].getValue()), "")
-            ).bounds(bx + 78, by - 1, 18, 16).build());
+            ).bounds(bx + IO_TAG_BOX_WIDTH + 2, by - 1, 18, 16).build());
         }
     }
 
@@ -386,7 +427,7 @@ public class MaidRestStationScreen extends AbstractContainerScreen<MaidRestStati
             : "gui.biocomputer_maid_bridge.filter_whitelist");
         addRenderableWidget(Button.builder(modeLabel, b ->
             sendAction(Action.TOGGLE_FILTER_BLACKLIST, 0, "", "")
-        ).bounds(x + 202, y + 68, 78, 16).build());
+        ).bounds(x + 226, y + 68, 96, 16).build());
 
         byte[] prot = snap.getByteArray("ProtectedSlots");
         int foodSlot = snap.contains("FoodSlotIndex") ? snap.getInt("FoodSlotIndex") : 0;
@@ -396,8 +437,10 @@ public class MaidRestStationScreen extends AbstractContainerScreen<MaidRestStati
             int cy = y + MATRIX_Y + (i / 6) * CELL_SIZE;
             boolean isFood = (foodSlot == i);
             boolean blocked = i < prot.length && prot[i] != 0;
-            String stateTag = isFood ? "[食物专槽]" : (blocked ? "[已锁]" : "[可卸]");
-            Component label = Component.literal("保护槽#" + (i + 1) + stateTag);
+            Component stateTag = Component.translatable(isFood
+                ? "gui.biocomputer_maid_bridge.matrix_state.food"
+                : (blocked ? "gui.biocomputer_maid_bridge.matrix_state.locked" : "gui.biocomputer_maid_bridge.matrix_state.open"));
+            Component label = Component.translatable("gui.biocomputer_maid_bridge.matrix_slot_label", i + 1, stateTag);
             addRenderableWidget(new TransparentHitWidget(
                 cx, cy, CELL_SIZE - 1, CELL_SIZE - 1, label,
                 () -> sendAction(Action.TOGGLE_PROTECTED_SLOT, slotIdx, "", ""),
@@ -409,8 +452,13 @@ public class MaidRestStationScreen extends AbstractContainerScreen<MaidRestStati
             int cx = x + HANDS_X;
             int cy = y + HANDS_Y + h * CELL_SIZE;
             boolean blocked = slotIdx < prot.length && prot[slotIdx] != 0;
-            String handName = h == 0 ? "主手" : "副手";
-            Component label = Component.literal("保护槽:" + handName + (blocked ? "[已锁]" : "[可卸]"));
+            Component handName = Component.translatable(h == 0
+                ? "gui.biocomputer_maid_bridge.mainhand"
+                : "gui.biocomputer_maid_bridge.offhand");
+            Component stateTag = Component.translatable(blocked
+                ? "gui.biocomputer_maid_bridge.matrix_state.locked"
+                : "gui.biocomputer_maid_bridge.matrix_state.open");
+            Component label = Component.translatable("gui.biocomputer_maid_bridge.matrix_hand_label", handName, stateTag);
             addRenderableWidget(new TransparentHitWidget(cx, cy, CELL_SIZE - 1, CELL_SIZE - 1, label, () ->
                 sendAction(Action.TOGGLE_PROTECTED_SLOT, slotIdx, "", "")
             ));
@@ -424,8 +472,10 @@ public class MaidRestStationScreen extends AbstractContainerScreen<MaidRestStati
             int sx = x + FILTER_GHOST_X + col * FILTER_GHOST_STEP;
             int sy = y + FILTER_GHOST_Y + row * FILTER_GHOST_STEP;
             ItemStack st = i < filterTpls.size() ? filterTpls.get(i) : ItemStack.EMPTY;
-            String itemDesc = st.isEmpty() ? "空" : st.getHoverName().getString();
-            Component label = Component.literal("过滤槽#" + (i + 1) + "[" + itemDesc + "]");
+            Component itemDesc = st.isEmpty()
+                ? Component.translatable("gui.biocomputer_maid_bridge.filter_slot_empty")
+                : st.getHoverName();
+            Component label = Component.translatable("gui.biocomputer_maid_bridge.filter_slot_label", i + 1, itemDesc);
             addRenderableWidget(new TransparentHitWidget(
                 sx, sy, 18, 18, label,
                 () -> onFilterTemplateLeftClick(slotIdx),
@@ -466,7 +516,7 @@ public class MaidRestStationScreen extends AbstractContainerScreen<MaidRestStati
         if (!tag.isEmpty() && !StationSyncPayloads.isNbtWithinByteLimit(tag, StationSyncPayloads.MAX_TEMPLATE_NBT_BYTES)) {
             if (Minecraft.getInstance().player != null) {
                 Minecraft.getInstance().player.displayClientMessage(
-                    Component.literal("§c[防误存过滤] 该物品附加数据过大（超过 16KB 上限），无法设为模板！"), true
+                    Component.translatable("gui.biocomputer_maid_bridge.filter_nbt_too_large"), true
                 );
                 Minecraft.getInstance().player.playNotifySound(
                     net.minecraft.sounds.SoundEvents.VILLAGER_NO,
@@ -498,7 +548,7 @@ public class MaidRestStationScreen extends AbstractContainerScreen<MaidRestStati
         Component policyText = Component.translatable("gui.biocomputer_maid_bridge.craft_policy." + policy.getSerializedName());
         addRenderableWidget(Button.builder(policyText, b ->
             sendAction(Action.CYCLE_CRAFTING_POLICY, 0, "", "")
-        ).bounds(x + 14, y + 70, 134, 16).build());
+        ).bounds(x + 14, y + 70, 154, 16).build());
 
         boolean fallback = !snap.contains("CraftFallbackToHandcraft") || snap.getBoolean("CraftFallbackToHandcraft");
         Component fbText = Component.translatable(fallback
@@ -506,19 +556,24 @@ public class MaidRestStationScreen extends AbstractContainerScreen<MaidRestStati
             : "gui.biocomputer_maid_bridge.craft_fallback_off");
         addRenderableWidget(Button.builder(fbText, b ->
             sendAction(Action.TOGGLE_CRAFT_FALLBACK, 0, "", "")
-        ).bounds(x + 154, y + 70, 128, 16).build());
+        ).bounds(x + 174, y + 70, 152, 16).build());
 
         if (ModCompat.isCreateLoaded()) {
+            Component frogLabel = Component.translatable("gui.biocomputer_maid_bridge.factory_frog_label");
+            int saveBtnX = x + this.imageWidth - 16 - 18;
+            int boxX = Math.max(x + 98, x + 16 + this.font.width(frogLabel) + 6);
+            int boxW = Math.max(60, saveBtnX - 4 - boxX);
             String frogAddr = snap.getString("FactoryFrogAddress");
-            factoryFrogBox = new EditBox(this.font, x + 98, y + 93, 162, 14, Component.translatable("gui.biocomputer_maid_bridge.factory_frog_hint"));
+            factoryFrogBox = new ScrollingEditBox(this.font, boxX, y + 93, boxW, 14, Component.translatable("gui.biocomputer_maid_bridge.factory_frog_hint"));
             factoryFrogBox.setMaxLength(32);
             factoryFrogBox.setHint(Component.translatable("gui.biocomputer_maid_bridge.factory_frog_hint"));
             factoryFrogBox.setValue(frogAddr);
+            factoryFrogBox.setScrollStartMs(tabOpenedMs);
             addRenderableWidget(factoryFrogBox);
 
             addRenderableWidget(Button.builder(Component.literal("✓"), b ->
                 sendAction(Action.SET_FACTORY_FROG_ADDRESS, 0, factoryFrogBox.getValue(), "")
-            ).bounds(x + 264, y + 92, 18, 16).build());
+            ).bounds(saveBtnX, y + 92, 18, 16).build());
         } else {
             factoryFrogBox = null;
         }
@@ -534,13 +589,13 @@ public class MaidRestStationScreen extends AbstractContainerScreen<MaidRestStati
         // 支援人数 [-][N名][+]
         Button minusBtn = Button.builder(Component.literal("-"), b ->
             sendAction(Action.SET_SUPPORT_COUNT, Math.max(1, count - 1), "", "")
-        ).bounds(x + 122, y + 72, 16, 16).build();
+        ).bounds(x + SUPPORT_COUNT_MINUS_X, y + 72, 16, 16).build();
         minusBtn.active = count > 1;
         addRenderableWidget(minusBtn);
 
         Button plusBtn = Button.builder(Component.literal("+"), b ->
             sendAction(Action.SET_SUPPORT_COUNT, Math.min(4, count + 1), "", "")
-        ).bounds(x + 168, y + 72, 16, 16).build();
+        ).bounds(x + SUPPORT_COUNT_PLUS_X, y + 72, 16, 16).build();
         plusBtn.active = count < 4;
         addRenderableWidget(plusBtn);
 
@@ -548,18 +603,23 @@ public class MaidRestStationScreen extends AbstractContainerScreen<MaidRestStati
         Component modeComp = Component.translatable("gui.biocomputer_maid_bridge.support_mode." + mode);
         addRenderableWidget(Button.builder(modeComp, b ->
             sendAction(Action.CYCLE_SUPPORT_MODE, 0, "", "")
-        ).bounds(x + 190, y + 72, 92, 16).build());
+        ).bounds(x + SUPPORT_RIGHT_BTN_X, y + 72, SUPPORT_RIGHT_BTN_W, 16).build());
 
-        // 军械库隙间标签框 + 保存按钮
-        armoryTagBox = new EditBox(this.font, x + 78, y + 100, 86, 14, Component.translatable("gui.biocomputer_maid_bridge.armory_tag_hint"));
+        // 军械库隙间标签框 + 保存按钮（按标签实际像素宽度动态让位，避免中英文重叠）
+        Component armoryLabel = Component.translatable("gui.biocomputer_maid_bridge.armory_tag_label");
+        int armorySaveX = x + SUPPORT_RIGHT_BTN_X - 6 - 18;
+        int armoryBoxX = Math.max(x + 74, x + 16 + this.font.width(armoryLabel) + 6);
+        int armoryBoxW = Math.max(56, armorySaveX - 2 - armoryBoxX);
+        armoryTagBox = new ScrollingEditBox(this.font, armoryBoxX, y + 100, armoryBoxW, 14, Component.translatable("gui.biocomputer_maid_bridge.armory_tag_hint"));
         armoryTagBox.setMaxLength(StandardIoTag.MAX_TAG_LENGTH);
         armoryTagBox.setHint(Component.translatable("gui.biocomputer_maid_bridge.armory_tag_hint"));
         armoryTagBox.setValue(StandardIoTag.displayLabel(armoryTag));
+        armoryTagBox.setScrollStartMs(tabOpenedMs);
         addRenderableWidget(armoryTagBox);
 
         addRenderableWidget(Button.builder(Component.literal("✓"), b ->
             sendAction(Action.SET_ARMORY_TAG, 0, StandardIoTag.normalizeForStorage(armoryTagBox.getValue()), "")
-        ).bounds(x + 166, y + 99, 18, 16).build());
+        ).bounds(armorySaveX, y + 99, 18, 16).build());
 
         // 残血应急撤回开关
         Component retreatLabel = Component.translatable(lowHpRetreat
@@ -567,7 +627,7 @@ public class MaidRestStationScreen extends AbstractContainerScreen<MaidRestStati
             : "gui.biocomputer_maid_bridge.support_retreat_off");
         addRenderableWidget(Button.builder(retreatLabel, b ->
             sendAction(Action.TOGGLE_SUPPORT_RETREAT, 0, "", "")
-        ).bounds(x + 190, y + 99, 92, 16).build());
+        ).bounds(x + SUPPORT_RIGHT_BTN_X, y + 99, SUPPORT_RIGHT_BTN_W, 16).build());
 
         // 6+1 装备幽灵模板槽透明 Widget 壳（左键放入鼠标物品不消耗，右键清空，支持 JEI 拖入与 MCPFabric 点击；禁用弹药槽不注册热区）
         List<ItemStack> templates = parseArmoryTemplates(snap);
@@ -578,8 +638,10 @@ public class MaidRestStationScreen extends AbstractContainerScreen<MaidRestStati
             int sx = x + ARMORY_TPL_START_X + i * ARMORY_TPL_STEP_X;
             int sy = y + ARMORY_TPL_Y;
             ItemStack st = i < templates.size() ? templates.get(i) : ItemStack.EMPTY;
-            String itemDesc = st.isEmpty() ? "自动兜底" : st.getHoverName().getString();
-            Component label = Component.literal("支援模板:" + CombatSupportService.slotDisplayName(i) + "[" + itemDesc + "]");
+            Component itemDesc = st.isEmpty()
+                ? Component.translatable("gui.biocomputer_maid_bridge.armory_auto_fallback")
+                : st.getHoverName();
+            Component label = Component.translatable("gui.biocomputer_maid_bridge.armory_tpl_widget_label", armorySlotLabel(i), itemDesc);
             addRenderableWidget(new TransparentHitWidget(
                 sx, sy, 18, 18, label,
                 () -> onArmoryTemplateLeftClick(slotIdx),
@@ -621,7 +683,7 @@ public class MaidRestStationScreen extends AbstractContainerScreen<MaidRestStati
             if (!check.valid()) {
                 if (Minecraft.getInstance().player != null) {
                     Minecraft.getInstance().player.displayClientMessage(
-                        Component.literal("§c[武装配装] " + check.rejectReason()), true
+                        Component.translatable("gui.biocomputer_maid_bridge.armory_reject", check.rejectReason()), true
                     );
                     Minecraft.getInstance().player.playNotifySound(
                         net.minecraft.sounds.SoundEvents.VILLAGER_NO,
@@ -639,7 +701,7 @@ public class MaidRestStationScreen extends AbstractContainerScreen<MaidRestStati
         if (!tag.isEmpty() && !StationSyncPayloads.isNbtWithinByteLimit(tag, StationSyncPayloads.MAX_TEMPLATE_NBT_BYTES)) {
             if (Minecraft.getInstance().player != null) {
                 Minecraft.getInstance().player.displayClientMessage(
-                    Component.literal("§c[武装配装] 该装备附加数据过大（超过 16KB 上限），无法设为模板！"), true
+                    Component.translatable("gui.biocomputer_maid_bridge.armory_nbt_too_large"), true
                 );
                 Minecraft.getInstance().player.playNotifySound(
                     net.minecraft.sounds.SoundEvents.VILLAGER_NO,
@@ -675,7 +737,7 @@ public class MaidRestStationScreen extends AbstractContainerScreen<MaidRestStati
 
         Button modeBtn = Button.builder(modeText, b ->
             sendAction(Action.TOGGLE_USE_WHITELIST, 0, "", "")
-        ).bounds(x + 148, y + 68, 114, 16).build();
+        ).bounds(x + ACCESS_MODE_BTN_X, y + 68, ACCESS_MODE_BTN_W, 16).build();
         modeBtn.active = isAdmin;
         addRenderableWidget(modeBtn);
 
@@ -688,28 +750,46 @@ public class MaidRestStationScreen extends AbstractContainerScreen<MaidRestStati
         if (merged.size() > visible) {
             addRenderableWidget(Button.builder(Component.literal("▲"), b -> {
                 if (accessScrollOffset > 0) { accessScrollOffset--; rebuildDynamicWidgets(); }
-            }).bounds(x + 248, y + 94, 16, 16).build());
+            }).bounds(x + 310, y + 94, 16, 16).build());
             addRenderableWidget(Button.builder(Component.literal("▼"), b -> {
                 if (accessScrollOffset < maxOff) { accessScrollOffset++; rebuildDynamicWidgets(); }
-            }).bounds(x + 248, y + 208, 16, 16).build());
+            }).bounds(x + 310, y + 208, 16, 16).build());
         }
 
+        int btnW = 288;
+        int maxLabelW = btnW - 12;
         for (int r = 0; r < visible; r++) {
             int idx = accessScrollOffset + r;
             if (idx >= merged.size()) break;
             PlayerEntry pe = merged.get(idx);
             int ry = y + 94 + r * 24;
             String prefix = pe.listed ? "☑ " : "☐ ";
-            String suffix = pe.online ? " (在线)" : " (离线)";
-            Button toggle = Button.builder(Component.literal(prefix + pe.name + suffix), b ->
+            Component suffix = Component.translatable(pe.online
+                ? "gui.biocomputer_maid_bridge.access_online"
+                : "gui.biocomputer_maid_bridge.access_offline");
+            Component fullLabel = Component.literal(prefix + pe.name).append(suffix);
+            Component displayLabel = fullLabel;
+            boolean truncated = false;
+            if (this.font.width(fullLabel) > maxLabelW) {
+                int fixedW = this.font.width(prefix) + this.font.width("…") + this.font.width(suffix);
+                int nameBudget = Math.max(16, maxLabelW - fixedW);
+                String trimmedName = this.font.plainSubstrByWidth(pe.name, nameBudget) + "…";
+                displayLabel = Component.literal(prefix + trimmedName).append(suffix);
+                truncated = true;
+            }
+            Button toggle = Button.builder(displayLabel, b ->
                 sendAction(Action.TOGGLE_ACCESS_PLAYER, 0, pe.name, pe.uuid.toString())
-            ).bounds(x + 16, ry, 224, 20).build();
+            ).bounds(x + 16, ry, btnW, 20).build();
             toggle.active = isAdmin;
+            if (truncated) {
+                toggle.setTooltip(Tooltip.create(fullLabel));
+            }
             addRenderableWidget(toggle);
         }
     }
 
     private void switchTab(int newTab) {
+        this.tabOpenedMs = Util.getMillis();
         menu.setActiveTab(newTab);
         sendAction(Action.SET_ACTIVE_TAB, newTab, "", "");
         rebuildDynamicWidgets();
@@ -735,7 +815,7 @@ public class MaidRestStationScreen extends AbstractContainerScreen<MaidRestStati
 
         // 渲染玩家背包底框与激活槽位边框
         if (menu.showsInventory()) {
-            BrassUiHelper.drawConsole(g, x + 62, y + 185, 174, 84);
+            BrassUiHelper.drawConsole(g, x + MaidRestStationMenu.INV_START_X - 6, y + MaidRestStationMenu.INV_START_Y - 5, 174, 84);
         }
         for (Slot slot : menu.slots) {
             if (slot.isActive()) {
@@ -751,7 +831,8 @@ public class MaidRestStationScreen extends AbstractContainerScreen<MaidRestStati
         } else if (tab == MaidRestStationMenu.TAB_QUEUE) {
             renderQueueContent(g, x, y, snap);
         } else if (tab == MaidRestStationMenu.TAB_WIRELESS_IO) {
-            g.drawString(this.font, Component.translatable("gui.biocomputer_maid_bridge.io_hint"), x + 16, y + 167, 0xD8C39A, false);
+            int hintMaxW = IO_HELP_ICON_X - 16 - 6;
+            ScrollingText.draw(g, this.font, Component.translatable("gui.biocomputer_maid_bridge.io_hint"), x + 16, y + 167, hintMaxW, 0xD8C39A, false, tabOpenedMs);
             renderIoHelpCircle(g, x + IO_HELP_ICON_X, y + IO_HELP_ICON_Y, mouseX, mouseY);
         } else if (tab == MaidRestStationMenu.TAB_FILTER) {
             renderFilterMatrix(g, x, y, snap, mouseX, mouseY);
@@ -761,36 +842,54 @@ public class MaidRestStationScreen extends AbstractContainerScreen<MaidRestStati
             renderWarpSupportContent(g, x, y, snap, mouseX, mouseY);
         } else if (tab == MaidRestStationMenu.TAB_ACCESS) {
             String admin = snap.getString("OwnerName");
-            g.drawString(this.font, Component.translatable("gui.biocomputer_maid_bridge.admin_label", admin.isEmpty() ? "-" : admin), x + 16, y + 72, 0xF0D8A8, false);
+            Component fullAdmin = Component.translatable("gui.biocomputer_maid_bridge.admin_label", admin.isEmpty() ? "-" : admin);
+            String fullStr = fullAdmin.getString();
+            if (this.font.width(fullStr) > ACCESS_ADMIN_MAX_W) {
+                String trimmed = this.font.plainSubstrByWidth(fullStr, Math.max(16, ACCESS_ADMIN_MAX_W - this.font.width("…"))) + "…";
+                g.drawString(this.font, trimmed, x + 16, y + 72, 0xF0D8A8, false);
+            } else {
+                g.drawString(this.font, fullAdmin, x + 16, y + 72, 0xF0D8A8, false);
+            }
         } else if (tab == MaidRestStationMenu.TAB_CANTEEN) {
             renderCanteenContent(g, x, y, snap);
         }
     }
 
     private void renderCanteenContent(GuiGraphics g, int x, int y, CompoundTag snap) {
-        g.drawString(this.font, Component.translatable("gui.biocomputer_maid_bridge.canteen_title"), x + 16, y + 74, 0xFFE4A0, false);
+        int maxW = this.imageWidth - 32;
+        int titleBottom = ScrollingText.drawWrapped(
+            g, this.font,
+            Component.translatable("gui.biocomputer_maid_bridge.canteen_title"),
+            x + 16, y + 71, maxW, 0xFFE4A0, false
+        );
         int foodSlot = snap.contains("FoodSlotIndex") ? snap.getInt("FoodSlotIndex") : 0;
         Component foodSlotDesc = (foodSlot >= 0 && foodSlot < 36)
             ? Component.translatable("gui.biocomputer_maid_bridge.food_slot_label", foodSlot + 1)
             : Component.translatable("gui.biocomputer_maid_bridge.food_slot_none");
-        g.drawString(this.font, foodSlotDesc, x + 16, y + 92, 0xFFCC66, false);
-        g.drawString(this.font, Component.translatable("gui.biocomputer_maid_bridge.canteen_hint"), x + 16, y + 148, 0xC8B898, false);
-        g.drawWordWrap(
-            this.font,
+        ScrollingText.drawWrapped(
+            g, this.font,
+            foodSlotDesc,
+            x + 16, Math.max(y + 90, titleBottom + 3), maxW, 0xFFCC66, false
+        );
+
+        int hintBottom = ScrollingText.drawWrapped(
+            g, this.font,
+            Component.translatable("gui.biocomputer_maid_bridge.canteen_hint"),
+            x + 16, y + 138, maxW, 0xC8B898, false
+        );
+        ScrollingText.drawWrapped(
+            g, this.font,
             Component.translatable("gui.biocomputer_maid_bridge.canteen_quota_hint", MaidRestStationBlockEntity.CANTEEN_TARGET_PER_MAID),
-            x + 16,
-            y + 161,
-            264,
-            0xA8C89E
+            x + 16, hintBottom + 4, maxW, 0xA8C89E, false
         );
     }
 
     private void renderQueueContent(GuiGraphics g, int x, int y, CompoundTag snap) {
         ListTag queue = snap.getList("TaskQueue", Tag.TAG_COMPOUND);
-        g.drawString(this.font, Component.translatable("gui.biocomputer_maid_bridge.queue_header", queue.size()), x + 14, y + 72, 0xE8D8B0, false);
+        ScrollingText.draw(g, this.font, Component.translatable("gui.biocomputer_maid_bridge.queue_header", queue.size()), x + 14, y + 72, 226, 0xE8D8B0, false, tabOpenedMs);
 
         if (queue.isEmpty()) {
-            g.drawCenteredString(this.font, Component.translatable("gui.biocomputer_maid_bridge.no_queue"), x + imageWidth / 2, y + 162, 0xB8A688);
+            ScrollingText.drawCenteredWrapped(g, this.font, Component.translatable("gui.biocomputer_maid_bridge.no_queue"), x + imageWidth / 2, y + 162, this.imageWidth - 36, 0xB8A688);
             return;
         }
 
@@ -801,8 +900,8 @@ public class MaidRestStationScreen extends AbstractContainerScreen<MaidRestStati
             CompoundTag q = queue.getCompound(idx);
             int ry = y + 90 + row * 34;
 
-            g.fill(x + 12, ry, x + 266, ry + 31, 0x88241E18);
-            g.renderOutline(x + 12, ry, 254, 31, 0xAA8E6D3F);
+            g.fill(x + 12, ry, x + 310, ry + 31, 0x88241E18);
+            g.renderOutline(x + 12, ry, 298, 31, 0xAA8E6D3F);
 
             String kind = q.getString("Kind");
             String modeKey = q.getString("ModeKey");
@@ -814,14 +913,12 @@ public class MaidRestStationScreen extends AbstractContainerScreen<MaidRestStati
             if (!ioTag.isEmpty()) {
                 title += " [" + StandardIoTag.displayLabel(ioTag) + "]";
             }
-            if (title.length() > 22) title = title.substring(0, 21) + "..";
-            g.drawString(this.font, title, x + 18, ry + 5, 0xFFF2D8, false);
+            ScrollingText.draw(g, this.font, title, x + 18, ry + 5, 238, 0xFFF2D8, false, tabOpenedMs);
 
             // 第二行：目标坐标/半径 + 等待原因标签
             String posInfo = ("DEPOSIT".equals(kind) || "WITHDRAW".equals(kind))
                 ? Component.translatable("gui.biocomputer_maid_bridge.queue_io_chest").getString()
                 : String.format("(%d,%d,%d) R%d", q.getInt("PosX"), q.getInt("PosY"), q.getInt("PosZ"), q.getInt("Radius"));
-            g.drawString(this.font, posInfo, x + 18, ry + 18, 0xB8B0A0, false);
 
             int reasonColor = switch (waitReason) {
                 case "ready" -> 0x6BFFB3;
@@ -833,7 +930,10 @@ public class MaidRestStationScreen extends AbstractContainerScreen<MaidRestStati
             };
             Component reasonComp = Component.translatable("gui.biocomputer_maid_bridge.queue_wait." + waitReason);
             int rWidth = this.font.width(reasonComp);
-            g.drawString(this.font, reasonComp, Math.max(x + 126, x + 218 - rWidth), ry + 18, reasonColor, false);
+            int reasonX = Math.max(x + 142, x + 256 - rWidth);
+            int posMaxW = Math.max(60, reasonX - (x + 18) - 6);
+            ScrollingText.draw(g, this.font, posInfo, x + 18, ry + 18, posMaxW, 0xB8B0A0, false, tabOpenedMs);
+            ScrollingText.draw(g, this.font, reasonComp, reasonX, ry + 18, Math.max(40, (x + 256) - reasonX), reasonColor, false, tabOpenedMs);
         }
     }
 
@@ -871,14 +971,14 @@ public class MaidRestStationScreen extends AbstractContainerScreen<MaidRestStati
         int seats = snap.getInt("SeatCount");
         int queue = snap.getInt("QueueSize");
         Component seatQueueText = Component.translatable("gui.biocomputer_maid_bridge.seat_queue", seats, MaidRestStationBlockEntity.MAX_SEATS, queue);
-        int sqX = Math.max(x + 186, x + 282 - this.font.width(seatQueueText));
+        int sqX = Math.max(x + 202, x + this.imageWidth - 14 - this.font.width(seatQueueText));
         g.drawString(this.font, seatQueueText, sqX, y + 72, 0xE8D8B0, false);
 
         ListTag maids = snap.getList("Maids", Tag.TAG_COMPOUND);
         if (maids.isEmpty()) {
-            g.drawCenteredString(this.font, Component.translatable(ModCompat.isCreateLoaded()
+            ScrollingText.drawCenteredWrapped(g, this.font, Component.translatable(ModCompat.isCreateLoaded()
                 ? "gui.biocomputer_maid_bridge.no_maids"
-                : "gui.biocomputer_maid_bridge.no_maids_standalone"), x + imageWidth / 2, y + 162, 0xB8A688);
+                : "gui.biocomputer_maid_bridge.no_maids_standalone"), x + imageWidth / 2, y + 156, this.imageWidth - 36, 0xB8A688);
             return;
         }
 
@@ -889,9 +989,9 @@ public class MaidRestStationScreen extends AbstractContainerScreen<MaidRestStati
             CompoundTag m = maids.getCompound(idx);
             int ry = y + 90 + row * 34;
 
-            // 单条女仆卡片（暗底 + 黄铜细边，宽度拉大到 254）
-            g.fill(x + 12, ry, x + 266, ry + 31, 0x88241E18);
-            g.renderOutline(x + 12, ry, 254, 31, 0xAA8E6D3F);
+            // 单条女仆卡片（暗底 + 黄铜细边，适配 340 宽度拉大到 298）
+            g.fill(x + 12, ry, x + 310, ry + 31, 0x88241E18);
+            g.renderOutline(x + 12, ry, 298, 31, 0xAA8E6D3F);
 
             // 女仆小头像渲染框（加 Scissor 裁切防模型溢出边框）
             g.fill(x + 16, ry + 3, x + 40, ry + 27, 0xAA14110E);
@@ -903,8 +1003,7 @@ public class MaidRestStationScreen extends AbstractContainerScreen<MaidRestStati
 
             // 女仆名、状态胶囊、背包占用
             String name = m.getString("Name");
-            if (name.length() > 12) name = name.substring(0, 11) + "..";
-            g.drawString(this.font, name, x + 45, ry + 5, 0xFFF2D8, false);
+            ScrollingText.draw(g, this.font, name, x + 45, ry + 5, 143, 0xFFF2D8, false, tabOpenedMs);
 
             String status = m.getString("Status");
             int stColor = switch (status) {
@@ -923,18 +1022,20 @@ public class MaidRestStationScreen extends AbstractContainerScreen<MaidRestStati
                 } else {
                     sub = resolveTaskTitle(m.getString("ActiveKind"), m.getString("ActiveMode"), m.getString("ActiveExt"));
                 }
-                if (sub.length() > 4) sub = sub.substring(0, 4);
                 stLabel = stLabel + "·" + sub;
             }
-            g.drawString(this.font, stLabel, x + 45, ry + 18, stColor, false);
 
             int used = m.getInt("InvUsed");
             int total = m.getInt("InvTotal");
+            int statusMaxW = 143;
             if (total > 0) {
                 String invStr = used + "/" + total;
+                int invW = this.font.width(invStr);
                 int invColor = (used >= total) ? 0xFF6666 : 0xC8D6C8;
-                g.drawString(this.font, invStr, x + 126, ry + 18, invColor, false);
+                g.drawString(this.font, invStr, x + 188 - invW, ry + 18, invColor, false);
+                statusMaxW = Math.max(48, 188 - invW - 4 - 45);
             }
+            ScrollingText.draw(g, this.font, stLabel, x + 45, ry + 18, statusMaxW, stColor, false, tabOpenedMs);
         }
     }
 
@@ -959,7 +1060,7 @@ public class MaidRestStationScreen extends AbstractContainerScreen<MaidRestStati
     private void renderFilterMatrix(GuiGraphics g, int x, int y, CompoundTag snap, int mouseX, int mouseY) {
         byte[] prot = snap.getByteArray("ProtectedSlots");
         int foodSlot = snap.contains("FoodSlotIndex") ? snap.getInt("FoodSlotIndex") : 0;
-        g.drawString(this.font, Component.translatable("gui.biocomputer_maid_bridge.matrix_title"), x + 14, y + 165, 0xE8D2A4, false);
+        ScrollingText.draw(g, this.font, Component.translatable("gui.biocomputer_maid_bridge.matrix_title"), x + 16, y + 163, this.imageWidth - 32, 0xE8D2A4, false, tabOpenedMs);
 
         // 左侧 6×6 = 36 格背包
         for (int i = 0; i < 36; i++) {
@@ -999,7 +1100,7 @@ public class MaidRestStationScreen extends AbstractContainerScreen<MaidRestStati
                 g.drawCenteredString(this.font, "·", sx + 9, sy + 5, 0x779E8866);
             }
         }
-        g.drawString(this.font, Component.translatable("gui.biocomputer_maid_bridge.filter_ghost_hint"), x + 14, y + 175, 0xB8A688, false);
+        ScrollingText.draw(g, this.font, Component.translatable("gui.biocomputer_maid_bridge.filter_ghost_hint"), x + 16, y + 174, this.imageWidth - 32, 0xB8A688, false, tabOpenedMs);
     }
 
     private void drawProtectCell(GuiGraphics g, int cx, int cy, boolean blocked, boolean isFood, int mouseX, int mouseY) {
@@ -1009,31 +1110,101 @@ public class MaidRestStationScreen extends AbstractContainerScreen<MaidRestStati
         g.fill(cx, cy, cx + CELL_SIZE - 1, cy + CELL_SIZE - 1, bg);
         g.renderOutline(cx, cy, CELL_SIZE - 1, CELL_SIZE - 1, border);
         if (isFood) {
-            g.drawCenteredString(this.font, "食", cx + (CELL_SIZE - 1) / 2, cy + 3, 0xFFFFCC66);
+            g.drawCenteredString(this.font, Component.translatable("gui.biocomputer_maid_bridge.matrix_food_badge"), cx + (CELL_SIZE - 1) / 2, cy + 3, 0xFFFFCC66);
         } else if (blocked) {
             g.drawCenteredString(this.font, "Ø", cx + (CELL_SIZE - 1) / 2, cy + 3, 0xFFFF5252);
         }
+    }
+
+    private record FactoryCardEntry(
+        String kind,
+        ItemStack outputStack,
+        int outputCount,
+        int inputPortCount,
+        int outputPortCount,
+        String networkId
+    ) {
+        boolean isEmpty() {
+            return "empty".equals(kind);
+        }
+    }
+
+    private List<FactoryCardEntry> parseFactoryCardEntries(CompoundTag snap) {
+        List<FactoryCardEntry> out = new ArrayList<>(MaidRestStationBlockEntity.FACTORY_CARD_SLOT_COUNT);
+        var level = Minecraft.getInstance().level;
+        ListTag list = snap.getList("FactoryCardEntries", Tag.TAG_COMPOUND);
+        for (int i = 0; i < MaidRestStationBlockEntity.FACTORY_CARD_SLOT_COUNT; i++) {
+            if (i < list.size()) {
+                CompoundTag ct = list.getCompound(i);
+                String kind = ct.getString("Kind");
+                if ("output".equals(kind)) {
+                    ItemStack stack = ItemStack.EMPTY;
+                    if (level != null && ct.contains("OutputStack", Tag.TAG_COMPOUND)) {
+                        stack = ItemStack.parseOptional(level.registryAccess(), ct.getCompound("OutputStack"));
+                    }
+                    if (!stack.isEmpty()) {
+                        out.add(new FactoryCardEntry(
+                            "output",
+                            stack,
+                            Math.max(1, ct.getInt("OutputCount")),
+                            Math.max(0, ct.getInt("InputPortCount")),
+                            Math.max(0, ct.getInt("OutputPortCount")),
+                            ""
+                        ));
+                        continue;
+                    }
+                    out.add(new FactoryCardEntry("unbound", ItemStack.EMPTY, 0, 0, 0, ""));
+                    continue;
+                }
+                if ("network".equals(kind)) {
+                    out.add(new FactoryCardEntry("network", ItemStack.EMPTY, 0, 0, 0, ct.getString("NetworkId")));
+                    continue;
+                }
+                if ("unbound".equals(kind)) {
+                    out.add(new FactoryCardEntry("unbound", ItemStack.EMPTY, 0, 0, 0, ""));
+                    continue;
+                }
+            }
+            out.add(new FactoryCardEntry("empty", ItemStack.EMPTY, 0, 0, 0, ""));
+        }
+        return out;
+    }
+
+    private static Component buildFactoryCardSummaryComponent(int slotIndex, FactoryCardEntry entry) {
+        return switch (entry.kind()) {
+            case "output" -> Component.translatable(
+                "gui.biocomputer_maid_bridge.factory_card.summary.output",
+                entry.outputStack().getHoverName(),
+                entry.outputCount(),
+                entry.inputPortCount(),
+                entry.outputPortCount()
+            );
+            case "network" -> {
+                String netId = entry.networkId() == null ? "" : entry.networkId();
+                String shortId = netId.length() > 6 ? netId.substring(0, 6) : netId;
+                yield Component.translatable("gui.biocomputer_maid_bridge.factory_card.summary.network", shortId);
+            }
+            case "unbound" -> Component.translatable("gui.biocomputer_maid_bridge.factory_card.summary.unbound");
+            default -> Component.translatable("gui.biocomputer_maid_bridge.factory_card_empty", slotIndex + 1);
+        };
     }
 
     private void renderFactoryContent(GuiGraphics g, int x, int y, CompoundTag snap) {
         if (ModCompat.isCreateLoaded()) {
             g.drawString(this.font, Component.translatable("gui.biocomputer_maid_bridge.factory_frog_label"), x + 16, y + 96, 0xE8D2A4, false);
         } else {
-            g.drawString(this.font, "§7放入已绑定输入/输出容器的工厂标记卡，即可执行工厂制造", x + 16, y + 96, 0xB8A688, false);
+            ScrollingText.draw(g, this.font, Component.translatable("gui.biocomputer_maid_bridge.factory_standalone_hint"), x + 16, y + 96, this.imageWidth - 32, 0xB8A688, false, tabOpenedMs);
         }
-        ListTag summaries = snap.getList("FactoryCardSummaries", Tag.TAG_STRING);
+        List<FactoryCardEntry> entries = parseFactoryCardEntries(snap);
         for (int i = 0; i < MaidRestStationBlockEntity.FACTORY_CARD_SLOT_COUNT; i++) {
             int col = i / 3;
             int row = i % 3;
-            int sx = x + 42 + col * 136;
+            int sx = x + MaidRestStationMenu.TWO_COL_SLOT_X + 22 + col * MaidRestStationMenu.TWO_COL_STEP_X;
             int sy = y + 120 + row * 22;
-            String desc = i < summaries.size() ? summaries.getString(i) : "";
-            if (desc.isEmpty()) {
-                g.drawString(this.font, Component.translatable("gui.biocomputer_maid_bridge.factory_card_empty", i + 1), sx, sy, 0x8F836D, false);
-            } else {
-                String trimmed = desc.length() > 14 ? desc.substring(0, 13) + "…" : desc;
-                g.drawString(this.font, trimmed, sx, sy, 0x99F3BD, false);
-            }
+            FactoryCardEntry entry = entries.get(i);
+            Component summary = buildFactoryCardSummaryComponent(i, entry);
+            int color = entry.isEmpty() ? 0x8F836D : 0x99F3BD;
+            ScrollingText.draw(g, this.font, summary, sx, sy, FACTORY_SUMMARY_MAX_W, color, false, tabOpenedMs);
         }
     }
 
@@ -1075,30 +1246,26 @@ public class MaidRestStationScreen extends AbstractContainerScreen<MaidRestStati
                 : CombatSupportService.defaultAmmoCountForMode(mode))
             : 0;
 
-        // 左侧跃迁升级状态提示
-        g.drawString(this.font, Component.translatable("gui.biocomputer_maid_bridge.warp_slot_label"), x + 42, y + 72, 0xF0D8A8, false);
+        // 左侧跃迁升级状态提示（按 - 按钮左缘约束宽度，避免与右侧人数控件重叠）
+        ScrollingText.draw(g, this.font, Component.translatable("gui.biocomputer_maid_bridge.warp_slot_label"), x + 42, y + 72, WARP_STATUS_MAX_W, 0xF0D8A8, false, tabOpenedMs);
         Component statusText = Component.translatable(hasWarp
             ? "gui.biocomputer_maid_bridge.warp_status_ready"
             : "gui.biocomputer_maid_bridge.warp_status_missing");
-        g.drawString(this.font, statusText, x + 42, y + 84, hasWarp ? 0x6BFFB3 : 0xB8A688, false);
+        ScrollingText.draw(g, this.font, statusText, x + 42, y + 84, WARP_STATUS_MAX_W, hasWarp ? 0x6BFFB3 : 0xB8A688, false, tabOpenedMs);
 
         // 支援人数显示
-        g.drawCenteredString(this.font, count + "名", x + 153, y + 76, 0xFFF2D8);
+        int countCenterX = x + (SUPPORT_COUNT_MINUS_X + 16 + SUPPORT_COUNT_PLUS_X) / 2;
+        g.drawCenteredString(this.font, Component.translatable("gui.biocomputer_maid_bridge.support_count", count), countCenterX, y + 76, 0xFFF2D8);
 
         // 军械库标签说明
         g.drawString(this.font, Component.translatable("gui.biocomputer_maid_bridge.armory_tag_label"), x + 16, y + 103, 0xE8D2A4, false);
 
         // 6+1 装备幽灵模板槽说明与渲染（按当前战斗模式独立配装）
         Component modeComp = Component.translatable("gui.biocomputer_maid_bridge.support_mode." + mode);
-        String tplTitle = Component.translatable("gui.biocomputer_maid_bridge.armory_tpl_title_mode", modeComp.getString()).getString();
+        Component tplTitle = Component.translatable("gui.biocomputer_maid_bridge.armory_tpl_title_mode", modeComp.getString());
         int lostArmoryCount = snap.getInt("LostArmoryCount");
-        if (lostArmoryCount > 0) {
-            int maxTitleW = (LOST_ARMORY_BADGE_X - 4) - 16;
-            if (this.font.width(tplTitle) > maxTitleW) {
-                tplTitle = this.font.plainSubstrByWidth(tplTitle, Math.max(20, maxTitleW - 6)) + "…";
-            }
-        }
-        g.drawString(this.font, tplTitle, x + 16, y + 125, 0xE8D2A4, false);
+        int maxTitleW = (lostArmoryCount > 0 ? (LOST_ARMORY_BADGE_X - 4) : (this.imageWidth - 16)) - 16;
+        ScrollingText.draw(g, this.font, tplTitle, x + 16, y + 125, maxTitleW, 0xE8D2A4, false, tabOpenedMs);
 
         if (lostArmoryCount > 0) {
             int bx = x + LOST_ARMORY_BADGE_X;
@@ -1147,12 +1314,14 @@ public class MaidRestStationScreen extends AbstractContainerScreen<MaidRestStati
                 g.pose().popPose();
             }
 
-            String slotLabel = disabledAmmo ? "无需" : CombatSupportService.slotDisplayName(i);
+            Component slotLabel = disabledAmmo
+                ? Component.translatable("gui.biocomputer_maid_bridge.armory_slot_unused")
+                : armorySlotLabel(i);
             g.drawCenteredString(this.font, slotLabel, sx + 9, sy + 21, disabledAmmo ? 0x887A7064 : 0xD8C39A);
         }
-        g.drawString(this.font, Component.translatable(needsAmmo
+        ScrollingText.draw(g, this.font, Component.translatable(needsAmmo
             ? "gui.biocomputer_maid_bridge.armory_tpl_hint_ammo"
-            : "gui.biocomputer_maid_bridge.armory_tpl_hint"), x + 16, y + 171, 0xA89878, false);
+            : "gui.biocomputer_maid_bridge.armory_tpl_hint"), x + 16, y + 172, this.imageWidth - 32, 0xA89878, false, tabOpenedMs);
     }
 
     @Override
@@ -1206,9 +1375,21 @@ public class MaidRestStationScreen extends AbstractContainerScreen<MaidRestStati
                     && mouseY >= by && mouseY < by + LOST_ARMORY_BADGE_H) {
                     List<Component> tips = new ArrayList<>();
                     tips.add(Component.translatable("gui.biocomputer_maid_bridge.lost_armory_tip.title", lostArmoryCount));
-                    ListTag summary = snap.getList("LostArmorySummary", Tag.TAG_STRING);
-                    for (int i = 0; i < summary.size(); i++) {
-                        tips.add(Component.literal("§7· §f" + summary.getString(i)));
+                    HolderLookup.Provider registries = resolveClientRegistries();
+                    ListTag summaryJson = snap.getList("LostArmorySummaryJson", Tag.TAG_STRING);
+                    if (!summaryJson.isEmpty()) {
+                        for (int i = 0; i < summaryJson.size(); i++) {
+                            Component entry = parseComponentJson(summaryJson.getString(i), registries);
+                            if (entry != null) {
+                                tips.add(Component.literal("· ").withStyle(ChatFormatting.GRAY)
+                                    .append(entry.copy().withStyle(ChatFormatting.WHITE)));
+                            }
+                        }
+                    } else {
+                        ListTag summary = snap.getList("LostArmorySummary", Tag.TAG_STRING);
+                        for (int i = 0; i < summary.size(); i++) {
+                            tips.add(Component.literal("§7· §f" + summary.getString(i)));
+                        }
                     }
                     tips.add(Component.translatable("gui.biocomputer_maid_bridge.lost_armory_tip.note"));
                     g.renderTooltip(this.font, tips, java.util.Optional.empty(), mouseX, mouseY);
@@ -1231,18 +1412,18 @@ public class MaidRestStationScreen extends AbstractContainerScreen<MaidRestStati
                         ItemStack st = i < templates.size() ? templates.get(i) : ItemStack.EMPTY;
                         List<Component> tips = new ArrayList<>();
                         if (i == CombatSupportService.SLOT_AMMO && !needsAmmo) {
-                            tips.add(Component.literal("§7当前攻击模式无需配置弹药"));
+                            tips.add(Component.translatable("gui.biocomputer_maid_bridge.armory_tip.ammo_unused"));
                         } else {
                             if (!st.isEmpty()) {
-                                tips.add(Component.literal("§e" + CombatSupportService.slotDisplayName(i) + "：§f" + st.getHoverName().getString()));
+                                tips.add(Component.translatable("gui.biocomputer_maid_bridge.armory_tip.slot_item", armorySlotLabel(i), st.getHoverName()));
                             } else {
-                                tips.add(Component.literal("§e" + CombatSupportService.slotDisplayName(i) + "：§7自动从军械库匹配"));
+                                tips.add(Component.translatable("gui.biocomputer_maid_bridge.armory_tip.slot_auto", armorySlotLabel(i)));
                             }
                             if (i == CombatSupportService.SLOT_AMMO) {
-                                tips.add(Component.literal("§a每人携带数量：" + ammoCount + " 发"));
-                                tips.add(Component.literal("§7滚轮调整 ±16（Shift 滚轮 ±64，库存不足时自动均分）"));
+                                tips.add(Component.translatable("gui.biocomputer_maid_bridge.armory_tip.ammo_count", ammoCount));
+                                tips.add(Component.translatable("gui.biocomputer_maid_bridge.armory_tip.ammo_scroll"));
                             } else {
-                                tips.add(Component.literal("§7左键/JEI拖入指定 · 右键清空恢复自动兜底"));
+                                tips.add(Component.translatable("gui.biocomputer_maid_bridge.armory_tip.slot_usage"));
                             }
                         }
                         g.renderTooltip(this.font, tips, java.util.Optional.empty(), mouseX, mouseY);
@@ -1281,6 +1462,32 @@ public class MaidRestStationScreen extends AbstractContainerScreen<MaidRestStati
                     }
                 }
             }
+        } else if (menu.getActiveTab() == MaidRestStationMenu.TAB_FACTORY && this.menu.getCarried().isEmpty()) {
+            List<FactoryCardEntry> entries = parseFactoryCardEntries(menu.getSnapshot());
+            for (int i = 0; i < MaidRestStationBlockEntity.FACTORY_CARD_SLOT_COUNT; i++) {
+                int col = i / 3;
+                int row = i % 3;
+                int sx = this.leftPos + MaidRestStationMenu.TWO_COL_SLOT_X + 22 + col * MaidRestStationMenu.TWO_COL_STEP_X;
+                int sy = this.topPos + 120 + row * 22;
+                if (mouseX >= sx && mouseX < sx + FACTORY_SUMMARY_MAX_W && mouseY >= sy - 2 && mouseY < sy + 11) {
+                    FactoryCardEntry entry = entries.get(i);
+                    if (!entry.isEmpty()) {
+                        Component summary = buildFactoryCardSummaryComponent(i, entry);
+                        if (this.font.width(summary) > FACTORY_SUMMARY_MAX_W) {
+                            g.renderTooltip(this.font, summary, mouseX, mouseY);
+                        }
+                    }
+                    break;
+                }
+            }
+        } else if (menu.getActiveTab() == MaidRestStationMenu.TAB_ACCESS && this.menu.getCarried().isEmpty()) {
+            String admin = menu.getSnapshot().getString("OwnerName");
+            Component fullAdmin = Component.translatable("gui.biocomputer_maid_bridge.admin_label", admin.isEmpty() ? "-" : admin);
+            if (this.font.width(fullAdmin) > ACCESS_ADMIN_MAX_W
+                && mouseX >= this.leftPos + 16 && mouseX < this.leftPos + 16 + ACCESS_ADMIN_MAX_W
+                && mouseY >= this.topPos + 70 && mouseY < this.topPos + 83) {
+                g.renderTooltip(this.font, fullAdmin, mouseX, mouseY);
+            }
         }
     }
 
@@ -1292,9 +1499,9 @@ public class MaidRestStationScreen extends AbstractContainerScreen<MaidRestStati
                 if (box == null) continue;
                 int col = i / 3;
                 int row = i % 3;
-                int rowX = this.leftPos + 18 + col * 136;
+                int rowX = this.leftPos + MaidRestStationMenu.TWO_COL_SLOT_X - 2 + col * MaidRestStationMenu.TWO_COL_STEP_X;
                 int rowY = this.topPos + 72 + row * 30;
-                boolean overRow = mouseX >= rowX && mouseX < rowX + 122 && mouseY >= rowY && mouseY < rowY + 20;
+                boolean overRow = mouseX >= rowX && mouseX < rowX + 152 && mouseY >= rowY && mouseY < rowY + 20;
                 if (box.isMouseOver(mouseX, mouseY) || overRow) {
                     String currentCanonical = StandardIoTag.normalizeForStorage(box.getValue());
                     if (!currentCanonical.isEmpty() && !IO_TAG_PRESETS.contains(currentCanonical)) {
@@ -1390,10 +1597,44 @@ public class MaidRestStationScreen extends AbstractContainerScreen<MaidRestStati
         return super.keyPressed(keyCode, scanCode, modifiers);
     }
 
+    private static Component armorySlotLabel(int slotIdx) {
+        return switch (slotIdx) {
+            case CombatSupportService.SLOT_HEAD -> Component.translatable("gui.biocomputer_maid_bridge.armory_slot.head");
+            case CombatSupportService.SLOT_CHEST -> Component.translatable("gui.biocomputer_maid_bridge.armory_slot.chest");
+            case CombatSupportService.SLOT_LEGS -> Component.translatable("gui.biocomputer_maid_bridge.armory_slot.legs");
+            case CombatSupportService.SLOT_FEET -> Component.translatable("gui.biocomputer_maid_bridge.armory_slot.feet");
+            case CombatSupportService.SLOT_MAINHAND -> Component.translatable("gui.biocomputer_maid_bridge.mainhand");
+            case CombatSupportService.SLOT_OFFHAND -> Component.translatable("gui.biocomputer_maid_bridge.offhand");
+            case CombatSupportService.SLOT_AMMO -> Component.translatable("gui.biocomputer_maid_bridge.armory_slot.ammo");
+            default -> Component.translatable("gui.biocomputer_maid_bridge.armory_slot.fallback");
+        };
+    }
+
     private boolean isClientAdmin(CompoundTag snap) {
         if (!snap.hasUUID("OwnerUuid")) return true;
         if (Minecraft.getInstance().player == null) return false;
         return snap.getUUID("OwnerUuid").equals(Minecraft.getInstance().player.getUUID());
+    }
+
+    private static HolderLookup.Provider resolveClientRegistries() {
+        Minecraft mc = Minecraft.getInstance();
+        if (mc.level != null) {
+            return mc.level.registryAccess();
+        }
+        if (mc.getConnection() != null) {
+            return mc.getConnection().registryAccess();
+        }
+        return RegistryAccess.EMPTY;
+    }
+
+    @Nullable
+    private static Component parseComponentJson(@Nullable String json, HolderLookup.Provider registries) {
+        if (json == null || json.isBlank()) return null;
+        try {
+            return Component.Serializer.fromJson(json, registries);
+        } catch (Exception ignored) {
+            return null;
+        }
     }
 
     private static AlertState parseAlert(String raw) {

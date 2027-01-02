@@ -7,7 +7,7 @@
     {
       "type": "patchouli:text",
       "title": "Purpose & 8 Tabs",
-      "text": "$(sec)Purpose:$() Learn all 8 station tabs (2 rows) and stack boxes into a $(hl)Maid Workspace$()!$(br2)$(sec)8 Station Tabs:$()$(br)$(li)$(hl)Squad / Queue / Food / WirelessIO$(): Maids, queue, canteen, tagged chests.$(br)$(li)$(hl)Protect / Factory / Warp / Access$(): 38 slots, crafting, support, permissions."
+      "text": "$(sec)Purpose:$() Learn all 8 station tabs (2 rows) and stack boxes into a $(hl)Maid Workspace$()!$(br2)$(sec)8 Station Tabs:$()$(br)$(li)$(hl)Squad / Queue / Food / Wireless IO$(): Maids, queue, canteen, tagged chests.$(br)$(li)$(hl)Protect / Factory / Support / Access$(): 38 slots, crafting, support, permissions."
     },
     {
       "type": "patchouli:image",

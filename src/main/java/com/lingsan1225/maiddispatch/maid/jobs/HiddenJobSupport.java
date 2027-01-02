@@ -7,6 +7,7 @@ import com.lingsan1225.maiddispatch.compat.sophisticated.SophisticatedCompat;
 import com.lingsan1225.maiddispatch.data.StationTaskOrder;
 import com.lingsan1225.maiddispatch.maid.WirelessIORouter;
 import com.lingsan1225.maiddispatch.phone.PhoneWishData;
+import com.lingsan1225.maiddispatch.phone.StationMessages;
 import com.github.tartaricacid.touhoulittlemaid.entity.passive.EntityMaid;
 import com.github.tartaricacid.touhoulittlemaid.init.InitEntities;
 import net.minecraft.core.BlockPos;
@@ -16,6 +17,7 @@ import net.minecraft.core.component.DataComponents;
 import net.minecraft.core.particles.BlockParticleOption;
 import net.minecraft.core.particles.ParticleTypes;
 import net.minecraft.core.registries.Registries;
+import net.minecraft.network.chat.Component;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
@@ -96,10 +98,16 @@ public final class HiddenJobSupport {
         MaidRestStationBlockEntity station,
         EntityMaid maid,
         StationTaskOrder order,
-        String missingItemName,
-        String phoneMessage
+        @Nullable Component missingItem,
+        Component phoneMessage
     ) {
-        String cleanName = (missingItemName == null || missingItemName.isBlank()) ? "必需物资" : missingItemName.trim();
+        Component safeItem = missingItem != null
+            ? missingItem
+            : Component.translatable("message.biocomputer_maid_bridge.job.shortage.essential_supply");
+        String rawName = safeItem.getString();
+        String cleanName = rawName == null || rawName.isBlank()
+            ? Component.translatable("message.biocomputer_maid_bridge.job.shortage.essential_supply").getString()
+            : rawName.trim();
         ServerLevel stationLevel = WirelessIORouter.resolveStationLevel(level, station);
         station.setAlertState(stationLevel, AlertState.MISSING_SUPPLY, cleanName);
         notifyPhone(level, station, order, phoneMessage, true);
@@ -194,20 +202,34 @@ public final class HiddenJobSupport {
     }
 
     public enum ToolKind {
-        AXE("斧头"),
-        PICKAXE("镐子"),
-        SHOVEL("铁锹"),
-        HOE("锄头"),
-        SHEARS("剪刀");
+        AXE("message.biocomputer_maid_bridge.tool.axe"),
+        PICKAXE("message.biocomputer_maid_bridge.tool.pickaxe"),
+        SHOVEL("message.biocomputer_maid_bridge.tool.shovel"),
+        HOE("message.biocomputer_maid_bridge.tool.hoe"),
+        SHEARS("message.biocomputer_maid_bridge.tool.shears");
 
-        private final String displayName;
+        private final String translationKey;
 
-        ToolKind(String displayName) {
-            this.displayName = displayName;
+        ToolKind(String translationKey) {
+            this.translationKey = translationKey;
         }
 
-        public String displayName() {
-            return displayName;
+        public Component displayComponent() {
+            return Component.translatable(translationKey);
+        }
+
+        public String logName() {
+            return name().toLowerCase(java.util.Locale.ROOT);
+        }
+
+        public static Component displayComponentOrGeneric(@Nullable ToolKind kind) {
+            return kind != null
+                ? kind.displayComponent()
+                : Component.translatable("message.biocomputer_maid_bridge.tool.generic");
+        }
+
+        public static Component displayComponentOrDefault(@Nullable ToolKind kind, ToolKind fallback) {
+            return (kind != null ? kind : fallback).displayComponent();
         }
     }
 
@@ -1159,17 +1181,13 @@ public final class HiddenJobSupport {
         return Math.max(1, (int) Math.ceil((hardness * mult) / speed));
     }
 
-    public static void notifyPhone(ServerLevel level, MaidRestStationBlockEntity station, StationTaskOrder order, String message) {
-        notifyPhone(level, station, order, message, false);
-    }
-
-    public static void notifyPhone(ServerLevel level, MaidRestStationBlockEntity station, StationTaskOrder order, String message, boolean isError) {
+    public static void notifyPhone(ServerLevel level, MaidRestStationBlockEntity station, StationTaskOrder order, Component message, boolean isError) {
         if (order.notifyPlayerId() != null && order.sourceComputerKey() != null && !order.sourceComputerKey().isBlank()) {
             PhoneWishData.get(level).pushDirectNotification(
                 level,
                 order.notifyPlayerId(),
                 order.sourceComputerKey(),
-                "【" + station.getStationName() + "】",
+                StationMessages.stationSender(station.getStationName()),
                 message,
                 isError
             );

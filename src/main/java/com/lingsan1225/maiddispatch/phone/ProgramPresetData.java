@@ -5,14 +5,18 @@ import net.minecraft.core.HolderLookup;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.ListTag;
 import net.minecraft.nbt.Tag;
+import net.minecraft.network.chat.Component;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.level.saveddata.SavedData;
+import org.jetbrains.annotations.Nullable;
 
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 /**
  * 能工智人「程序预设库」持久化存储（SavedData）：
@@ -22,6 +26,34 @@ import java.util.UUID;
 public class ProgramPresetData extends SavedData {
     private static final String DATA_NAME = "biocomputer_maid_bridge_program_presets";
     public static final int MAX_CUSTOM_PRESETS = 64;
+    /** AI 默认预设名 ASCII 规范前缀（展示层映射为本地化名称） */
+    public static final String DEFAULT_AI_NAME_PREFIX = "AI Plan-";
+    /** AI 默认预设描述 ASCII 规范 token（展示层映射为本地化描述） */
+    public static final String DEFAULT_AI_DESC_TOKEN = "@ai_generated";
+    private static final Pattern DEFAULT_AI_NAME_PATTERN = Pattern.compile("^AI Plan-(\\d+)$");
+
+    /** 将存储的预设名转换为面向玩家的本地化组件（保留历史自定义名称原样显示）。 */
+    public static Component displayNameComponent(@Nullable String rawName) {
+        if (rawName == null || rawName.isEmpty()) {
+            return Component.empty();
+        }
+        Matcher m = DEFAULT_AI_NAME_PATTERN.matcher(rawName);
+        if (m.matches()) {
+            return Component.translatable("gui.biocomputer_maid_bridge.preset.default_ai_name", m.group(1));
+        }
+        return Component.literal(rawName);
+    }
+
+    /** 将存储的预设描述转换为面向玩家的本地化组件（保留历史自定义描述原样显示）。 */
+    public static Component displayDescComponent(@Nullable String rawDesc) {
+        if (rawDesc == null || rawDesc.isBlank()) {
+            return Component.empty();
+        }
+        if (DEFAULT_AI_DESC_TOKEN.equals(rawDesc.trim())) {
+            return Component.translatable("gui.biocomputer_maid_bridge.preset.default_ai_desc");
+        }
+        return Component.literal(rawDesc);
+    }
 
     public record PresetEntry(
         String name,

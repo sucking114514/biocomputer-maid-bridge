@@ -1,5 +1,5 @@
 {
-  "name": "Factory Cards",
+  "name": "Factory Contract Cards",
   "icon": "biocomputer_maid_bridge:factory_contract_card",
   "category": "biocomputer_maid_bridge:ch05_workshop_crafting",
   "sortnum": 1,
@@ -7,7 +7,7 @@
     {
       "type": "patchouli:text",
       "title": "Purpose & Policies",
-      "text": "$(sec)Purpose:$() Link automated production lines to your station so maids trigger crafting automatically when short on stock!$(br2)$(sec)Factory Policies:$()$(br)$(li)$(hl)Off / Factory First / Handcraft First$();$(br)$(li)$(hl)Fallback to Handcraft$(): Falls back to Workbench crafting if no Factory Card matches."
+      "text": "$(sec)Purpose:$() Link automated production lines to your station so maids trigger crafting automatically when short on stock!$(br2)$(sec)Factory Policies:$()$(br)$(li)$(hl)Off / Factory First / Handcraft First$();$(br)$(li)$(hl)Fallback to Handcraft$(): Falls back to Workbench crafting if no Factory Contract Card matches."
     },
     {
       "type": "patchouli:crafting",
@@ -30,7 +30,7 @@
         "biocomputer_maid_bridge:textures/gui/guide/station_factory_tab.png"
       ],
       "border": true,
-      "text": "Configure policies, Frogport address, and 6 Factory Card slots."
+      "text": "Configure policies, Frogport address, and 6 Factory Contract Card slots."
     },
     {
       "type": "patchouli:text",

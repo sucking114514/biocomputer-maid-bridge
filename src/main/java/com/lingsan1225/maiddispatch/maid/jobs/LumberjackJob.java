@@ -132,8 +132,11 @@ public final class LumberjackJob {
             if (!HiddenJobSupport.matchesTool(maid.getMainHandItem(), HiddenJobSupport.ToolKind.AXE)) {
                 if (!noAxeNotified) {
                     noAxeNotified = true;
-                    HiddenJobSupport.notifyPhone(level, station, order,
-                        "工作区缺少可用斧头且原料不足无法合成，女仆将继续徒手砍树。", false);
+                    HiddenJobSupport.notifyPhone(
+                        level, station, order,
+                        Component.translatable("message.biocomputer_maid_bridge.job.lumberjack.no_axe"),
+                        false
+                    );
                     maid.getChatBubbleManager().addChatBubble(TextChatBubbleData.type2(
                         Component.translatable("bubble.biocomputer_maid_bridge.lumberjack_no_axe")
                     ));

@@ -5,6 +5,7 @@ import com.lingsan1225.maiddispatch.data.MaidTerminalData;
 import com.lingsan1225.maiddispatch.data.StationTaskOrder;
 import com.lingsan1225.maiddispatch.maid.MaidBridgeExtension;
 import com.lingsan1225.maiddispatch.maid.WirelessIORouter;
+import com.lingsan1225.maiddispatch.phone.StationMessages;
 import com.lingsan1225.maiddispatch.workspace.WorkspaceIndex;
 import com.github.tartaricacid.touhoulittlemaid.entity.passive.EntityMaid;
 import it.unimi.dsi.fastutil.objects.Object2IntMap;
@@ -17,6 +18,7 @@ import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.ListTag;
 import net.minecraft.nbt.StringTag;
 import net.minecraft.nbt.Tag;
+import net.minecraft.network.chat.Component;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.sounds.SoundEvents;
@@ -222,7 +224,7 @@ public final class FunctionalStationJobs {
     private final Set<BlockPos> trackedFurnaces = new LinkedHashSet<>();
     private final Map<BlockPos, SmeltFurnaceState> smeltFurnaceStates = new LinkedHashMap<>();
     private final Map<String, Integer> smeltCollectedByName = new LinkedHashMap<>();
-    private final List<String> smeltSkippedNotes = new ArrayList<>();
+    private final List<Component> smeltSkippedNotes = new ArrayList<>();
     private int smeltCollectedTotal = 0;
     private int smeltIdleTicks = 0;
     private int smeltPollTicks = 0;
@@ -237,7 +239,7 @@ public final class FunctionalStationJobs {
     private boolean brewLoadedBottles = false;
     private int brewCurrentRoundBottles = 0;
     private int brewIdleTicks = 0;
-    private final List<String> brewSummaryParts = new ArrayList<>();
+    private final List<Component> brewSummaryParts = new ArrayList<>();
 
     public void reset() {
         cooldownTicks = 0;
@@ -279,14 +281,18 @@ public final class FunctionalStationJobs {
         ServerLevel stationLevel = WirelessIORouter.resolveStationLevel(level, station);
         List<RequestedEntry> requests = resolveRequestedEntries(stationLevel, order, 1);
         if (requests.isEmpty()) {
-            HiddenJobSupport.notifyPhone(level, station, order, "请先在手机左下角物品槽或补给单添加要手搓的目标成品！", true);
+            HiddenJobSupport.notifyPhone(
+                level, station, order,
+                Component.translatable("message.biocomputer_maid_bridge.job.workbench.need_item"),
+                true
+            );
             return StepResult.FAILED;
         }
 
         BlockPos tablePos = CraftingBridgeService.findAvailableCraftingTable(stationLevel, station, maid.blockPosition());
         if (tablePos == null) {
             if (station.getCraftingPolicy() != com.lingsan1225.maiddispatch.block.CraftingPolicy.OFF) {
-                List<String> factoryNotes = new ArrayList<>();
+                List<Component> factoryNotes = new ArrayList<>();
                 boolean anyOk = false;
                 for (RequestedEntry req : requests) {
                     CraftingBridgeService.CraftResult fRes = CraftingBridgeService.tryFactoryTracks(
@@ -298,11 +304,19 @@ public final class FunctionalStationJobs {
                     }
                 }
                 if (anyOk) {
-                    HiddenJobSupport.notifyPhone(level, station, order, String.join("；", factoryNotes));
+                    HiddenJobSupport.notifyPhone(
+                        level, station, order,
+                        StationMessages.joinComponents(factoryNotes, semicolonSep()),
+                        false
+                    );
                     return StepResult.DONE;
                 }
             }
-            HiddenJobSupport.notifyPhone(level, station, order, "工作区及休息站周边 8 格内未找到工作台，无法手搓！", true);
+            HiddenJobSupport.notifyPhone(
+                level, station, order,
+                Component.translatable("message.biocomputer_maid_bridge.job.workbench.no_table"),
+                true
+            );
             return StepResult.FAILED;
         }
 
@@ -310,14 +324,14 @@ public final class FunctionalStationJobs {
             return StepResult.CONTINUE;
         }
 
-        List<String> doneParts = new ArrayList<>();
-        List<String> shortfallParts = new ArrayList<>();
+        List<Component> doneParts = new ArrayList<>();
+        List<Component> shortfallParts = new ArrayList<>();
         int totalProduced = 0;
 
         for (RequestedEntry req : requests) {
             int remaining = req.count();
             int gotForThis = 0;
-            String failDetail = "";
+            @Nullable Component failDetail = null;
             // 循环分批直至满足全部目标数量或原料耗尽（取消 256 单次硬截断）
             int safetyRounds = 0;
             while (remaining > 0 && safetyRounds < 64) {
@@ -345,30 +359,56 @@ public final class FunctionalStationJobs {
                 }
             }
 
-            String name = req.sample().getHoverName().getString();
+            Component nameComp = req.sample().getHoverName();
             totalProduced += gotForThis;
             if (gotForThis >= req.count()) {
-                doneParts.add(name + " ×" + gotForThis);
+                doneParts.add(Component.translatable("message.biocomputer_maid_bridge.job.item_count", nameComp, gotForThis));
             } else if (gotForThis > 0) {
-                shortfallParts.add(name + " 仅完成 " + gotForThis + "/" + req.count() + "（原料不足）");
+                shortfallParts.add(Component.translatable(
+                    "message.biocomputer_maid_bridge.job.workbench.partial_shortfall",
+                    nameComp, gotForThis, req.count()
+                ));
             } else {
-                shortfallParts.add(name + " 未能合成（" + (failDetail.isEmpty() ? "原料或配方不足" : failDetail) + "）");
+                Component reasonComp = failDetail != null
+                    ? failDetail
+                    : Component.translatable("message.biocomputer_maid_bridge.job.workbench.default_fail_detail");
+                shortfallParts.add(Component.translatable(
+                    "message.biocomputer_maid_bridge.job.workbench.failed_entry",
+                    nameComp, reasonComp
+                ));
             }
         }
 
         if (totalProduced <= 0 && !shortfallParts.isEmpty()) {
-            HiddenJobSupport.notifyPhone(level, station, order, "工作台手搓失败：" + String.join("；", shortfallParts), true);
+            HiddenJobSupport.notifyPhone(
+                level, station, order,
+                Component.translatable(
+                    "message.biocomputer_maid_bridge.job.workbench.all_failed",
+                    StationMessages.joinComponents(shortfallParts, semicolonSep())
+                ),
+                true
+            );
             return StepResult.FAILED;
         }
-        StringBuilder msg = new StringBuilder();
-        if (!doneParts.isEmpty()) {
-            msg.append("工作台手搓完成并已入库：").append(String.join("、", doneParts));
+        Component msg;
+        if (!doneParts.isEmpty() && !shortfallParts.isEmpty()) {
+            msg = Component.translatable(
+                "message.biocomputer_maid_bridge.job.workbench.done_with_shortfall",
+                StationMessages.joinList(doneParts),
+                StationMessages.joinComponents(shortfallParts, semicolonSep())
+            );
+        } else if (!doneParts.isEmpty()) {
+            msg = Component.translatable(
+                "message.biocomputer_maid_bridge.job.workbench.done",
+                StationMessages.joinList(doneParts)
+            );
+        } else {
+            msg = Component.translatable(
+                "message.biocomputer_maid_bridge.job.workbench.shortfall_only",
+                StationMessages.joinComponents(shortfallParts, semicolonSep())
+            );
         }
-        if (!shortfallParts.isEmpty()) {
-            if (!msg.isEmpty()) msg.append("；");
-            msg.append("未完全达标：").append(String.join("；", shortfallParts));
-        }
-        HiddenJobSupport.notifyPhone(level, station, order, msg.toString(), !shortfallParts.isEmpty());
+        HiddenJobSupport.notifyPhone(level, station, order, msg, !shortfallParts.isEmpty());
         return StepResult.DONE;
     }
 
@@ -390,7 +430,11 @@ public final class FunctionalStationJobs {
         ServerLevel stationLevel = WirelessIORouter.resolveStationLevel(level, station);
         net.minecraft.server.level.ServerPlayer actor = HiddenJobSupport.resolveOnlineOrderActor(stationLevel, maid);
         if (actor == null) {
-            HiddenJobSupport.notifyPhone(level, station, order, "智能烧炼需要下达指令的操作者在线，已暂停！", true);
+            HiddenJobSupport.notifyPhone(
+                level, station, order,
+                Component.translatable("message.biocomputer_maid_bridge.job.smelt.operator_offline"),
+                true
+            );
             return StepResult.FAILED;
         }
 
@@ -409,27 +453,32 @@ public final class FunctionalStationJobs {
                     }
                 }
                 if (requests.isEmpty()) {
-                    HiddenJobSupport.notifyPhone(level, station, order, "未指定待烧炼物品，且仓库中也未找到可烧炼原料！", true);
+                    HiddenJobSupport.notifyPhone(
+                        level, station, order,
+                        Component.translatable("message.biocomputer_maid_bridge.job.smelt.no_target"),
+                        true
+                    );
                     return StepResult.FAILED;
                 }
 
                 for (RequestedEntry req : requests) {
                     ItemStack sample = req.sample().copyWithCount(1);
                     String name = sample.getHoverName().getString();
+                    Component nameComp = sample.getHoverName();
                     int avail = countAvailableExactItem(stationLevel, station, maid, order.ioTag(), sample.getItem());
                     int want = req.count() > 0 ? Math.min(avail, req.count()) : Math.min(64, avail);
                     if (want <= 0) {
-                        smeltSkippedNotes.add(name + " 仓库缺货");
+                        smeltSkippedNotes.add(Component.translatable("message.biocomputer_maid_bridge.job.smelt.skip_out_of_stock", nameComp));
                         continue;
                     }
                     ItemStack expectedOut = resolveExpectedSmeltOutput(stationLevel, sample);
                     if (expectedOut.isEmpty()) {
-                        smeltSkippedNotes.add(name + " 无可用烧炼配方");
+                        smeltSkippedNotes.add(Component.translatable("message.biocomputer_maid_bridge.job.smelt.skip_no_recipe", nameComp));
                         continue;
                     }
                     List<BlockPos> furnaces = pickPreferredFurnaces(stationLevel, station, sample, actor);
                     if (furnaces.isEmpty()) {
-                        smeltSkippedNotes.add(name + " 无可用熔炉/高炉/烟熏炉");
+                        smeltSkippedNotes.add(Component.translatable("message.biocomputer_maid_bridge.job.smelt.skip_no_furnace", nameComp));
                         continue;
                     }
 
@@ -448,7 +497,7 @@ public final class FunctionalStationJobs {
                         }
                     }
                     if (!hasEmptyInputFurnace) {
-                        smeltSkippedNotes.add(name + " 无输入槽为空的可用炉子（已有原料的炉子不抢占）");
+                        smeltSkippedNotes.add(Component.translatable("message.biocomputer_maid_bridge.job.smelt.skip_no_empty_furnace", nameComp));
                         continue;
                     }
 
@@ -466,8 +515,14 @@ public final class FunctionalStationJobs {
                 }
 
                 if (smeltTasks.isEmpty()) {
-                    HiddenJobSupport.notifyPhone(level, station, order,
-                        "智能烧炼无法启动：" + String.join("；", smeltSkippedNotes), true);
+                    HiddenJobSupport.notifyPhone(
+                        level, station, order,
+                        Component.translatable(
+                            "message.biocomputer_maid_bridge.job.smelt.start_failed",
+                            StationMessages.joinComponents(smeltSkippedNotes, semicolonSep())
+                        ),
+                        true
+                    );
                     return StepResult.FAILED;
                 }
                 persistSmeltLedger(stationLevel, maid, data, orderToken);
@@ -632,18 +687,29 @@ public final class FunctionalStationJobs {
         // 若所有条目均已投料完毕、且本单追踪炉都已交付/清空 → 按封顶账本口径完工汇报
         if ((!anyFurnaceBusy && !anyPendingLoad) || smeltIdleTicks >= SMELT_IDLE_TIMEOUT_TICKS) {
             rebuildCappedCollectedSummary();
-            List<String> parts = buildSmeltReportParts();
-            StringBuilder msg = new StringBuilder();
-            if (smeltIdleTicks >= SMELT_IDLE_TIMEOUT_TICKS) {
-                msg.append("智能烧炼等待燃料/产出超时，已收货并入库：");
-            } else {
-                msg.append("智能烧炼全部完成并已入库：");
-            }
-            msg.append(parts.isEmpty() ? (smeltCollectedTotal + " 件") : String.join("、", parts));
+            List<Component> parts = buildSmeltReportParts();
+            Component summaryBody = parts.isEmpty()
+                ? Component.translatable("message.biocomputer_maid_bridge.job.smelt.report_count_only", smeltCollectedTotal)
+                : StationMessages.joinList(parts);
+            boolean timedOut = smeltIdleTicks >= SMELT_IDLE_TIMEOUT_TICKS;
+            Component msg;
             if (!smeltSkippedNotes.isEmpty()) {
-                msg.append("（跳过：").append(String.join("；", smeltSkippedNotes)).append("）");
+                Component skipped = StationMessages.joinComponents(smeltSkippedNotes, semicolonSep());
+                msg = Component.translatable(
+                    timedOut
+                        ? "message.biocomputer_maid_bridge.job.smelt.timeout_done_skipped"
+                        : "message.biocomputer_maid_bridge.job.smelt.all_done_skipped",
+                    summaryBody, skipped
+                );
+            } else {
+                msg = Component.translatable(
+                    timedOut
+                        ? "message.biocomputer_maid_bridge.job.smelt.timeout_done"
+                        : "message.biocomputer_maid_bridge.job.smelt.all_done",
+                    summaryBody
+                );
             }
-            HiddenJobSupport.notifyPhone(level, station, order, msg.toString(), smeltIdleTicks >= SMELT_IDLE_TIMEOUT_TICKS || !smeltSkippedNotes.isEmpty());
+            HiddenJobSupport.notifyPhone(level, station, order, msg, timedOut || !smeltSkippedNotes.isEmpty());
             return StepResult.DONE;
         }
         return StepResult.CONTINUE;
@@ -771,17 +837,34 @@ public final class FunctionalStationJobs {
         smeltCollectedTotal = total;
     }
 
-    private List<String> buildSmeltReportParts() {
-        Map<String, int[]> agg = new LinkedHashMap<>();
+    private List<Component> buildSmeltReportParts() {
+        record AggKey(Item item, net.minecraft.core.component.DataComponentPatch patch) {}
+        final class AggEntry {
+            final Component name;
+            int capped;
+            int target;
+
+            AggEntry(Component name) {
+                this.name = name;
+            }
+        }
+        Map<AggKey, AggEntry> agg = new LinkedHashMap<>();
         for (SmeltTask task : smeltTasks) {
             int capped = Math.max(0, Math.min(task.maxProducedTotal(), task.producedTotal));
             int target = task.maxProducedTotal();
-            int[] pair = agg.computeIfAbsent(task.expectedOutputName, k -> new int[2]);
-            pair[0] += capped;
-            pair[1] += target;
+            ItemStack outRef = !task.expectedOutput.isEmpty() ? task.expectedOutput : task.sample;
+            AggKey key = new AggKey(outRef.getItem(), outRef.getComponentsPatch());
+            AggEntry entry = agg.computeIfAbsent(key, k -> new AggEntry(outRef.getHoverName()));
+            entry.capped += capped;
+            entry.target += target;
         }
-        List<String> parts = new ArrayList<>();
-        agg.forEach((name, pair) -> parts.add(name + " " + pair[0] + "/" + pair[1]));
+        List<Component> parts = new ArrayList<>(agg.size());
+        for (AggEntry entry : agg.values()) {
+            parts.add(Component.translatable(
+                "message.biocomputer_maid_bridge.job.smelt.report_entry",
+                entry.name, entry.capped, entry.target
+            ));
+        }
         return parts;
     }
 
@@ -824,10 +907,12 @@ public final class FunctionalStationJobs {
         root.put("Furnaces", furnacesTag);
 
         ListTag skippedTag = new ListTag();
-        for (String note : smeltSkippedNotes) {
-            skippedTag.add(StringTag.valueOf(note));
+        for (Component note : smeltSkippedNotes) {
+            if (note != null) {
+                skippedTag.add(StringTag.valueOf(Component.Serializer.toJson(note, reg)));
+            }
         }
-        root.put("SkippedNotes", skippedTag);
+        root.put("SkippedNoteJsons", skippedTag);
 
         rebuildCappedCollectedSummary();
         root.putInt("CollectedTotal", smeltCollectedTotal);
@@ -922,10 +1007,15 @@ public final class FunctionalStationJobs {
             }
         }
 
-        if (root.contains("SkippedNotes", Tag.TAG_LIST)) {
+        if (root.contains("SkippedNoteJsons", Tag.TAG_LIST)) {
+            ListTag skippedTag = root.getList("SkippedNoteJsons", Tag.TAG_STRING);
+            for (int i = 0; i < skippedTag.size(); i++) {
+                smeltSkippedNotes.add(parseLedgerComponent(skippedTag.getString(i), reg));
+            }
+        } else if (root.contains("SkippedNotes", Tag.TAG_LIST)) {
             ListTag skippedTag = root.getList("SkippedNotes", Tag.TAG_STRING);
             for (int i = 0; i < skippedTag.size(); i++) {
-                smeltSkippedNotes.add(skippedTag.getString(i));
+                smeltSkippedNotes.add(Component.literal(skippedTag.getString(i)));
             }
         }
 
@@ -971,7 +1061,11 @@ public final class FunctionalStationJobs {
         ServerLevel stationLevel = WirelessIORouter.resolveStationLevel(level, station);
         List<RequestedEntry> requests = resolveRequestedEntries(stationLevel, order, 16);
         if (requests.isEmpty()) {
-            HiddenJobSupport.notifyPhone(level, station, order, "请先在手机物品槽或补给单添加要切石的目标成品（如楼梯/半砖/墙）！", true);
+            HiddenJobSupport.notifyPhone(
+                level, station, order,
+                Component.translatable("message.biocomputer_maid_bridge.job.stonecut.need_item"),
+                true
+            );
             return StepResult.FAILED;
         }
 
@@ -982,7 +1076,11 @@ public final class FunctionalStationJobs {
             8
         );
         if (cutterPos == null) {
-            HiddenJobSupport.notifyPhone(level, station, order, "工作区及休息站周边 8 格内未找到切石机！", true);
+            HiddenJobSupport.notifyPhone(
+                level, station, order,
+                Component.translatable("message.biocomputer_maid_bridge.job.stonecut.no_cutter"),
+                true
+            );
             return StepResult.FAILED;
         }
 
@@ -991,8 +1089,8 @@ public final class FunctionalStationJobs {
         }
 
         List<RecipeHolder<StonecutterRecipe>> allCut = stationLevel.getRecipeManager().getAllRecipesFor(RecipeType.STONECUTTING);
-        List<String> doneParts = new ArrayList<>();
-        List<String> failParts = new ArrayList<>();
+        List<Component> doneParts = new ArrayList<>();
+        List<Component> failParts = new ArrayList<>();
         int totalProduced = 0;
 
         for (RequestedEntry req : requests) {
@@ -1036,18 +1134,31 @@ public final class FunctionalStationJobs {
             }
 
             totalProduced += producedForThis;
-            String name = wanted.getHoverName().getString();
+            Component nameComp = wanted.getHoverName();
             if (producedForThis >= wantedCount) {
-                doneParts.add(name + " ×" + producedForThis);
+                doneParts.add(Component.translatable("message.biocomputer_maid_bridge.job.item_count", nameComp, producedForThis));
             } else if (producedForThis > 0) {
-                failParts.add(name + " 仅切出 " + producedForThis + "/" + wantedCount + "（石料不足）");
+                failParts.add(Component.translatable(
+                    "message.biocomputer_maid_bridge.job.stonecut.partial",
+                    nameComp, producedForThis, wantedCount
+                ));
             } else {
-                failParts.add(name + " 缺少对应原石料或无切石配方");
+                failParts.add(Component.translatable(
+                    "message.biocomputer_maid_bridge.job.stonecut.no_input_or_recipe",
+                    nameComp
+                ));
             }
         }
 
         if (totalProduced <= 0) {
-            HiddenJobSupport.notifyPhone(level, station, order, "切石失败：" + String.join("；", failParts), true);
+            HiddenJobSupport.notifyPhone(
+                level, station, order,
+                Component.translatable(
+                    "message.biocomputer_maid_bridge.job.stonecut.all_failed",
+                    StationMessages.joinComponents(failParts, semicolonSep())
+                ),
+                true
+            );
             return StepResult.FAILED;
         }
 
@@ -1058,13 +1169,25 @@ public final class FunctionalStationJobs {
             cutterPos.getX() + 0.5, cutterPos.getY() + 0.9, cutterPos.getZ() + 0.5,
             8, 0.25, 0.15, 0.25, 0.05
         );
-        StringBuilder msg = new StringBuilder();
-        if (!doneParts.isEmpty()) msg.append("批量切石完成并已入库：").append(String.join("、", doneParts));
-        if (!failParts.isEmpty()) {
-            if (!msg.isEmpty()) msg.append("；");
-            msg.append("部分未达标：").append(String.join("；", failParts));
+        Component msg;
+        if (!doneParts.isEmpty() && !failParts.isEmpty()) {
+            msg = Component.translatable(
+                "message.biocomputer_maid_bridge.job.stonecut.done_with_partial",
+                StationMessages.joinList(doneParts),
+                StationMessages.joinComponents(failParts, semicolonSep())
+            );
+        } else if (!doneParts.isEmpty()) {
+            msg = Component.translatable(
+                "message.biocomputer_maid_bridge.job.stonecut.done",
+                StationMessages.joinList(doneParts)
+            );
+        } else {
+            msg = Component.translatable(
+                "message.biocomputer_maid_bridge.job.stonecut.partial_only",
+                StationMessages.joinComponents(failParts, semicolonSep())
+            );
         }
-        HiddenJobSupport.notifyPhone(level, station, order, msg.toString(), !failParts.isEmpty());
+        HiddenJobSupport.notifyPhone(level, station, order, msg, !failParts.isEmpty());
         return StepResult.DONE;
     }
 
@@ -1084,7 +1207,11 @@ public final class FunctionalStationJobs {
         ServerLevel stationLevel = WirelessIORouter.resolveStationLevel(level, station);
         net.minecraft.server.level.ServerPlayer actor = HiddenJobSupport.resolveOnlineOrderActor(stationLevel, maid);
         if (actor == null) {
-            HiddenJobSupport.notifyPhone(level, station, order, "自动酿造需要下达指令的操作者在线，已暂停！", true);
+            HiddenJobSupport.notifyPhone(
+                level, station, order,
+                Component.translatable("message.biocomputer_maid_bridge.job.brew.operator_offline"),
+                true
+            );
             return StepResult.FAILED;
         }
 
@@ -1092,27 +1219,45 @@ public final class FunctionalStationJobs {
             brewInitialized = true;
             List<RequestedEntry> requests = resolveRequestedEntries(stationLevel, order, 3);
             if (requests.isEmpty()) {
-                HiddenJobSupport.notifyPhone(level, station, order, "请先在手机物品槽或补给单添加目标药水！", true);
+                HiddenJobSupport.notifyPhone(
+                    level, station, order,
+                    Component.translatable("message.biocomputer_maid_bridge.job.brew.need_item"),
+                    true
+                );
                 return StepResult.FAILED;
             }
 
             brewStandPos = findPermittedBrewingStand(stationLevel, station, maid.blockPosition(), actor);
             if (brewStandPos == null) {
-                HiddenJobSupport.notifyPhone(level, station, order, "工作区及休息站周边未找到有交互权限的酿造台！", true);
+                HiddenJobSupport.notifyPhone(
+                    level, station, order,
+                    Component.translatable("message.biocomputer_maid_bridge.job.brew.no_stand"),
+                    true
+                );
                 return StepResult.FAILED;
             }
 
-            List<String> invalidNotes = new ArrayList<>();
+            List<Component> invalidNotes = new ArrayList<>();
             for (RequestedEntry req : requests) {
                 List<Item> plan = planBrewingChain(stationLevel.potionBrewing(), req.sample());
                 if (plan == null || plan.isEmpty()) {
-                    invalidNotes.add("无法推导「" + req.sample().getHoverName().getString() + "」的酿造链");
+                    invalidNotes.add(Component.translatable(
+                        "message.biocomputer_maid_bridge.job.brew.invalid_chain",
+                        req.sample().getHoverName()
+                    ));
                     continue;
                 }
                 brewTasks.add(new BrewTask(req.sample().copyWithCount(1), Math.max(1, req.count()), plan));
             }
             if (brewTasks.isEmpty()) {
-                HiddenJobSupport.notifyPhone(level, station, order, "批量酿造失败：" + String.join("；", invalidNotes), true);
+                HiddenJobSupport.notifyPhone(
+                    level, station, order,
+                    Component.translatable(
+                        "message.biocomputer_maid_bridge.job.brew.all_failed",
+                        StationMessages.joinComponents(invalidNotes, semicolonSep())
+                    ),
+                    true
+                );
                 return StepResult.FAILED;
             }
             brewTaskIndex = 0;
@@ -1124,7 +1269,11 @@ public final class FunctionalStationJobs {
             return StepResult.FAILED;
         }
         if (!stationLevel.mayInteract(actor, brewStandPos)) {
-            HiddenJobSupport.notifyPhone(level, station, order, "目标酿造台受权限保护，已停止自动酿造！", true);
+            HiddenJobSupport.notifyPhone(
+                level, station, order,
+                Component.translatable("message.biocomputer_maid_bridge.job.brew.no_permission"),
+                true
+            );
             return StepResult.FAILED;
         }
         if (level == stationLevel && !nav.walkTo(brewStandPos, 3.6)) {
@@ -1133,13 +1282,23 @@ public final class FunctionalStationJobs {
 
         BlockEntity be = stationLevel.getBlockEntity(brewStandPos);
         if (!(be instanceof BrewingStandBlockEntity stand)) {
-            HiddenJobSupport.notifyPhone(level, station, order, "目标酿造台已移除，酿造中断！", true);
+            HiddenJobSupport.notifyPhone(
+                level, station, order,
+                Component.translatable("message.biocomputer_maid_bridge.job.brew.stand_removed"),
+                true
+            );
             return StepResult.FAILED;
         }
 
         if (brewTaskIndex >= brewTasks.size()) {
-            HiddenJobSupport.notifyPhone(level, station, order,
-                "批量酿造全部完成并已入库：" + String.join("、", brewSummaryParts));
+            HiddenJobSupport.notifyPhone(
+                level, station, order,
+                Component.translatable(
+                    "message.biocomputer_maid_bridge.job.brew.all_done",
+                    StationMessages.joinList(brewSummaryParts)
+                ),
+                false
+            );
             return StepResult.DONE;
         }
 
@@ -1162,13 +1321,23 @@ public final class FunctionalStationJobs {
             Map<Item, Integer> avail = CraftingBridgeService.snapshotAvailableCounts(stationLevel, station, maid, order.ioTag());
             for (Item stepReagent : curTask.recipeChain) {
                 if (avail.getOrDefault(stepReagent, 0) < 1) {
-                    String note = curTask.targetSample.getHoverName().getString() + " 已酿 "
-                        + curTask.collectedTotal + "/" + curTask.requestedTotal
-                        + "（缺 " + stepReagent.getDescription().getString() + "）";
-                    brewSummaryParts.add(note);
+                    brewSummaryParts.add(Component.translatable(
+                        "message.biocomputer_maid_bridge.job.brew.shortage_reagent_entry",
+                        curTask.targetSample.getHoverName(),
+                        curTask.collectedTotal,
+                        curTask.requestedTotal,
+                        stepReagent.getDescription()
+                    ));
                     brewTaskIndex++;
                     if (brewTaskIndex >= brewTasks.size()) {
-                        HiddenJobSupport.notifyPhone(level, station, order, "批量酿造部分缺料：" + String.join("；", brewSummaryParts), true);
+                        HiddenJobSupport.notifyPhone(
+                            level, station, order,
+                            Component.translatable(
+                                "message.biocomputer_maid_bridge.job.brew.partial_shortage",
+                                StationMessages.joinComponents(brewSummaryParts, semicolonSep())
+                            ),
+                            true
+                        );
                         return curTask.collectedTotal > 0 ? StepResult.DONE : StepResult.FAILED;
                     }
                     return StepResult.CONTINUE;
@@ -1192,12 +1361,22 @@ public final class FunctionalStationJobs {
             stand.setChanged();
 
             if (loaded <= 0) {
-                String note = curTask.targetSample.getHoverName().getString() + " 已酿 "
-                    + curTask.collectedTotal + "/" + curTask.requestedTotal + "（缺水瓶）";
-                brewSummaryParts.add(note);
+                brewSummaryParts.add(Component.translatable(
+                    "message.biocomputer_maid_bridge.job.brew.shortage_bottle_entry",
+                    curTask.targetSample.getHoverName(),
+                    curTask.collectedTotal,
+                    curTask.requestedTotal
+                ));
                 brewTaskIndex++;
                 if (brewTaskIndex >= brewTasks.size()) {
-                    HiddenJobSupport.notifyPhone(level, station, order, "批量酿造缺少水瓶：" + String.join("；", brewSummaryParts), true);
+                    HiddenJobSupport.notifyPhone(
+                        level, station, order,
+                        Component.translatable(
+                            "message.biocomputer_maid_bridge.job.brew.missing_bottles",
+                            StationMessages.joinComponents(brewSummaryParts, semicolonSep())
+                        ),
+                        true
+                    );
                     return curTask.collectedTotal > 0 ? StepResult.DONE : StepResult.FAILED;
                 }
                 return StepResult.CONTINUE;
@@ -1210,9 +1389,17 @@ public final class FunctionalStationJobs {
             brewIdleTicks = 0;
             if (curTask.collectedTotal == 0) {
                 int totalRounds = (curTask.requestedTotal + 2) / 3;
-                HiddenJobSupport.notifyPhone(level, station, order,
-                    "开始酿造「" + curTask.targetSample.getHoverName().getString() + "」×" + curTask.requestedTotal
-                        + "（分 " + totalRounds + " 轮，每轮 " + curTask.recipeChain.size() + " 步），全部酿完后自动入库。");
+                HiddenJobSupport.notifyPhone(
+                    level, station, order,
+                    Component.translatable(
+                        "message.biocomputer_maid_bridge.job.brew.started",
+                        curTask.targetSample.getHoverName(),
+                        curTask.requestedTotal,
+                        totalRounds,
+                        curTask.recipeChain.size()
+                    ),
+                    false
+                );
             }
         }
 
@@ -1221,8 +1408,14 @@ public final class FunctionalStationJobs {
         if (!stand.getItem(3).isEmpty()) {
             cooldownTicks = 10;
             if (brewIdleTicks >= BREW_IDLE_TIMEOUT_TICKS) {
-                HiddenJobSupport.notifyPhone(level, station, order,
-                    "酿造等待超时（请检查酿造台是否有烈焰粉），当前已收货 " + curTask.collectedTotal + "/" + curTask.requestedTotal + " 瓶。", true);
+                HiddenJobSupport.notifyPhone(
+                    level, station, order,
+                    Component.translatable(
+                        "message.biocomputer_maid_bridge.job.brew.timeout",
+                        curTask.collectedTotal, curTask.requestedTotal
+                    ),
+                    true
+                );
                 return StepResult.FAILED;
             }
             return StepResult.CONTINUE;
@@ -1233,8 +1426,14 @@ public final class FunctionalStationJobs {
             Item nextReagent = currentBrewSteps.pollFirst();
             ItemStack reagent = CraftingBridgeService.extractItemFromAllSources(stationLevel, station, maid, order.ioTag(), nextReagent, 1);
             if (reagent.isEmpty()) {
-                HiddenJobSupport.notifyPhone(level, station, order,
-                    "酿造中途缺少主材「" + nextReagent.getDescription().getString() + "」，已暂停！", true);
+                HiddenJobSupport.notifyPhone(
+                    level, station, order,
+                    Component.translatable(
+                        "message.biocomputer_maid_bridge.job.brew.mid_missing_reagent",
+                        nextReagent.getDescription()
+                    ),
+                    true
+                );
                 return StepResult.FAILED;
             }
             stand.setItem(3, reagent.copyWithCount(1));
@@ -1268,11 +1467,20 @@ public final class FunctionalStationJobs {
         brewIdleTicks = 0;
 
         if (curTask.remainingToBrew <= 0) {
-            brewSummaryParts.add(curTask.targetSample.getHoverName().getString() + " ×" + curTask.collectedTotal);
+            brewSummaryParts.add(Component.translatable(
+                "message.biocomputer_maid_bridge.job.item_count",
+                curTask.targetSample.getHoverName(), curTask.collectedTotal
+            ));
             brewTaskIndex++;
             if (brewTaskIndex >= brewTasks.size()) {
-                HiddenJobSupport.notifyPhone(level, station, order,
-                    "批量酿造全部完成并已入库：" + String.join("、", brewSummaryParts) + "。");
+                HiddenJobSupport.notifyPhone(
+                    level, station, order,
+                    Component.translatable(
+                        "message.biocomputer_maid_bridge.job.brew.all_done",
+                        StationMessages.joinList(brewSummaryParts)
+                    ),
+                    false
+                );
                 return StepResult.DONE;
             }
         }
@@ -1310,7 +1518,11 @@ public final class FunctionalStationJobs {
             8
         );
         if (grindPos == null) {
-            HiddenJobSupport.notifyPhone(level, station, order, "工作区及休息站周边 8 格内未找到砂轮！", true);
+            HiddenJobSupport.notifyPhone(
+                level, station, order,
+                Component.translatable("message.biocomputer_maid_bridge.job.grind.no_grindstone"),
+                true
+            );
             return StepResult.FAILED;
         }
         if (level == stationLevel && !nav.walkTo(grindPos, 3.6)) {
@@ -1349,7 +1561,11 @@ public final class FunctionalStationJobs {
         }
 
         if (processed == 0) {
-            HiddenJobSupport.notifyPhone(level, station, order, "未在仓库或背包中找到可祛魔的附魔装备！", true);
+            HiddenJobSupport.notifyPhone(
+                level, station, order,
+                Component.translatable("message.biocomputer_maid_bridge.job.grind.no_gear"),
+                true
+            );
             return StepResult.FAILED;
         }
 
@@ -1358,8 +1574,11 @@ public final class FunctionalStationJobs {
         if (totalXp > 0) {
             ExperienceOrb.award(stationLevel, grindPos.getCenter().add(0, 0.6, 0), totalXp);
         }
-        HiddenJobSupport.notifyPhone(level, station, order,
-            "砂轮祛魔完成：共清理 " + processed + " 件附魔装，回收 " + totalXp + " 点经验！");
+        HiddenJobSupport.notifyPhone(
+            level, station, order,
+            Component.translatable("message.biocomputer_maid_bridge.job.grind.done", processed, totalXp),
+            false
+        );
         return StepResult.DONE;
     }
 
@@ -1378,7 +1597,11 @@ public final class FunctionalStationJobs {
             8
         );
         if (anvilPos == null) {
-            HiddenJobSupport.notifyPhone(level, station, order, "工作区及休息站周边 8 格内未找到铁砧！", true);
+            HiddenJobSupport.notifyPhone(
+                level, station, order,
+                Component.translatable("message.biocomputer_maid_bridge.job.anvil.no_anvil"),
+                true
+            );
             return StepResult.FAILED;
         }
         if (level == stationLevel && !nav.walkTo(anvilPos, 3.6)) {
@@ -1427,7 +1650,11 @@ public final class FunctionalStationJobs {
         }
 
         if (repairedCount == 0) {
-            HiddenJobSupport.notifyPhone(level, station, order, "未找到可修补的受损装备，或仓库缺少对应修补材料！", true);
+            HiddenJobSupport.notifyPhone(
+                level, station, order,
+                Component.translatable("message.biocomputer_maid_bridge.job.anvil.no_gear_or_mat"),
+                true
+            );
             return StepResult.FAILED;
         }
 
@@ -1438,8 +1665,11 @@ public final class FunctionalStationJobs {
             anvilPos.getX() + 0.5, anvilPos.getY() + 1.0, anvilPos.getZ() + 0.5,
             8, 0.25, 0.2, 0.25, 0.02
         );
-        HiddenJobSupport.notifyPhone(level, station, order,
-            "铁砧修补完成：共修补 " + repairedCount + " 件装备（消耗修补材料 " + materialsUsed + " 个）！");
+        HiddenJobSupport.notifyPhone(
+            level, station, order,
+            Component.translatable("message.biocomputer_maid_bridge.job.anvil.done", repairedCount, materialsUsed),
+            false
+        );
         return StepResult.DONE;
     }
 
@@ -1460,7 +1690,11 @@ public final class FunctionalStationJobs {
             8
         );
         if (composterPos == null) {
-            HiddenJobSupport.notifyPhone(level, station, order, "工作区及休息站周边 8 格内未找到堆肥桶！", true);
+            HiddenJobSupport.notifyPhone(
+                level, station, order,
+                Component.translatable("message.biocomputer_maid_bridge.job.compost.no_composter"),
+                true
+            );
             return StepResult.FAILED;
         }
         if (level == stationLevel && !nav.walkTo(composterPos, 3.6)) {
@@ -1469,13 +1703,21 @@ public final class FunctionalStationJobs {
 
         net.minecraft.server.level.ServerPlayer actor = HiddenJobSupport.resolveOnlineOrderActor(stationLevel, maid);
         if (actor == null || !stationLevel.mayInteract(actor, composterPos)) {
-            HiddenJobSupport.notifyPhone(level, station, order, "堆肥桶受权限保护或操作者不在线，已取消堆肥作业！", true);
+            HiddenJobSupport.notifyPhone(
+                level, station, order,
+                Component.translatable("message.biocomputer_maid_bridge.job.compost.no_permission"),
+                true
+            );
             return StepResult.FAILED;
         }
 
         BlockState compState = stationLevel.getBlockState(composterPos);
         if (!(compState.getBlock() instanceof ComposterBlock) || !compState.hasProperty(ComposterBlock.LEVEL)) {
-            HiddenJobSupport.notifyPhone(level, station, order, "目标堆肥桶状态已变更，已取消堆肥作业！", true);
+            HiddenJobSupport.notifyPhone(
+                level, station, order,
+                Component.translatable("message.biocomputer_maid_bridge.job.compost.state_changed"),
+                true
+            );
             return StepResult.FAILED;
         }
 
@@ -1490,7 +1732,11 @@ public final class FunctionalStationJobs {
                 }
             }
             if (itemLimits.isEmpty()) {
-                HiddenJobSupport.notifyPhone(level, station, order, "指定的物品不能放入堆肥桶！", true);
+                HiddenJobSupport.notifyPhone(
+                    level, station, order,
+                    Component.translatable("message.biocomputer_maid_bridge.job.compost.not_compostable"),
+                    true
+                );
                 return StepResult.FAILED;
             }
         } else {
@@ -1503,7 +1749,11 @@ public final class FunctionalStationJobs {
         }
 
         if (itemLimits.isEmpty()) {
-            HiddenJobSupport.notifyPhone(level, station, order, "仓库与背包中没有多余的种子/树苗可供堆肥！", true);
+            HiddenJobSupport.notifyPhone(
+                level, station, order,
+                Component.translatable("message.biocomputer_maid_bridge.job.compost.no_seeds"),
+                true
+            );
             return StepResult.FAILED;
         }
 
@@ -1536,7 +1786,11 @@ public final class FunctionalStationJobs {
         }
 
         if (consumed == 0) {
-            HiddenJobSupport.notifyPhone(level, station, order, "未扣取到可堆肥物品！", true);
+            HiddenJobSupport.notifyPhone(
+                level, station, order,
+                Component.translatable("message.biocomputer_maid_bridge.job.compost.none_extracted"),
+                true
+            );
             return StepResult.FAILED;
         }
 
@@ -1551,7 +1805,11 @@ public final class FunctionalStationJobs {
             for (ItemStack stack : pulledStacks) {
                 HiddenJobSupport.refundItemSafely(stationLevel, station, maid, order.ioTag(), stack);
             }
-            HiddenJobSupport.notifyPhone(level, station, order, "堆肥桶写入状态失败，已安全退回全部材料！", true);
+            HiddenJobSupport.notifyPhone(
+                level, station, order,
+                Component.translatable("message.biocomputer_maid_bridge.job.compost.write_failed"),
+                true
+            );
             return StepResult.FAILED;
         }
         if (boneMealProduced > 0) {
@@ -1567,9 +1825,25 @@ public final class FunctionalStationJobs {
             composterPos.getX() + 0.5, composterPos.getY() + 0.9, composterPos.getZ() + 0.5,
             8, 0.25, 0.2, 0.25, 0.02
         );
-        HiddenJobSupport.notifyPhone(level, station, order,
-            "种子堆肥完成：消耗 " + consumed + " 个可堆肥物，产出骨粉 ×" + boneMealProduced + " 并已入库！");
+        HiddenJobSupport.notifyPhone(
+            level, station, order,
+            Component.translatable("message.biocomputer_maid_bridge.job.compost.done", consumed, boneMealProduced),
+            false
+        );
         return StepResult.DONE;
+    }
+
+    private static Component semicolonSep() {
+        return Component.translatable("message.biocomputer_maid_bridge.job.semicolon_sep");
+    }
+
+    private static Component parseLedgerComponent(String json, net.minecraft.core.HolderLookup.Provider reg) {
+        if (json == null || json.isBlank()) return Component.empty();
+        try {
+            Component parsed = Component.Serializer.fromJson(json, reg);
+            if (parsed != null) return parsed;
+        } catch (Exception ignored) {}
+        return Component.literal(json);
     }
 
     // ==================== 内部工具方法 ====================

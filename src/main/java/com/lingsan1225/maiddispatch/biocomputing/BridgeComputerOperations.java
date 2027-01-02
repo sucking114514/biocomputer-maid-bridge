@@ -12,6 +12,8 @@ import com.lingsan1225.maiddispatch.maid.jobs.ChunkMiningJob;
 import com.lingsan1225.maiddispatch.maid.jobs.CraftingBridgeService;
 import com.lingsan1225.maiddispatch.maid.jobs.SchematicBuildManager;
 import com.lingsan1225.maiddispatch.phone.PhoneWishData;
+import com.lingsan1225.maiddispatch.phone.StationMessages;
+import com.lingsan1225.maiddispatch.phone.StationNames;
 import com.nobodiiiii.createbiotech.api.biocomputing.ComputerOperations;
 import com.nobodiiiii.createbiotech.api.biocomputing.ComputerOperations.Context;
 import com.nobodiiiii.createbiotech.api.biocomputing.ComputerOperations.Type;
@@ -20,6 +22,7 @@ import net.minecraft.core.BlockPos;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.nbt.CompoundTag;
+import net.minecraft.network.chat.Component;
 import net.minecraft.resources.ResourceKey;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.MinecraftServer;
@@ -142,44 +145,70 @@ public final class BridgeComputerOperations {
 
             // 跨维愿望维度核对：防止在另一维度发出的坐标误在能工智人所在维度错位施工
             if (env.senderDim() != null && !env.senderDim().equals(level.dimension().location())) {
-                wishData.sendReplyToPhone(level, req.computerPos(), "能工智人", "愿望发送维度与当前能工智人维度不一致，已拦截防错维施工！", true);
+                wishData.sendReplyToPhone(
+                    level, req.computerPos(), StationMessages.biocomputerSender(),
+                    Component.translatable("message.biocomputer_maid_bridge.biocomputer.schematic_dim_mismatch"), true
+                );
                 continue;
             }
             net.minecraft.server.level.ServerPlayer opSp = resolveOnlineOperator(level, req.operator(), env.senderUuid());
             if (opSp == null || !canPlayerModifyArea(level, opSp, env.targetPos(), env.boxMin(), env.boxMax())) {
-                wishData.sendReplyToPhone(level, req.computerPos(), "能工智人", "操作者不在线或对目标区域缺少交互权限，已拦截蓝图施工！", true);
+                wishData.sendReplyToPhone(
+                    level, req.computerPos(), StationMessages.biocomputerSender(),
+                    Component.translatable("message.biocomputer_maid_bridge.biocomputer.schematic_no_op_permission"), true
+                );
                 continue;
             }
 
             ItemStack schStack = ItemStack.parseOptional(level.registryAccess(), env.schematicStackTag());
             if (schStack.isEmpty()) {
-                wishData.sendReplyToPhone(level, req.computerPos(), "能工智人", "蓝图物品解析失败，请确认背包里仍持有该机械动力蓝图。", true);
+                wishData.sendReplyToPhone(
+                    level, req.computerPos(), StationMessages.biocomputerSender(),
+                    Component.translatable("message.biocomputer_maid_bridge.biocomputer.schematic_parse_failed"), true
+                );
                 continue;
             }
 
             MaidRestStationBlockEntity station = StationRegistryData.get(level)
                 .pickBestStationForDispatch(level, req.stationName(), req.operator(), env.targetPos());
             if (station == null) {
-                wishData.sendReplyToPhone(level, req.computerPos(), "能工智人", "未找到名为「" + req.stationName() + "」的可用女仆休息站！", true);
+                wishData.sendReplyToPhone(
+                    level, req.computerPos(), StationMessages.biocomputerSender(),
+                    Component.translatable(
+                        "message.biocomputer_maid_bridge.biocomputer.station_not_found",
+                        StationNames.displayComponent(req.stationName())
+                    ),
+                    true
+                );
                 continue;
             }
 
             if (!com.lingsan1225.maiddispatch.compat.ModCompat.isCreateLoaded()) {
-                wishData.sendReplyToPhone(level, req.computerPos(), "能工智人", "当前未安装机械动力（Create），无法执行蓝图建造。", true);
+                wishData.sendReplyToPhone(
+                    level, req.computerPos(), StationMessages.biocomputerSender(),
+                    Component.translatable("message.biocomputer_maid_bridge.biocomputer.schematic_no_create"), true
+                );
                 continue;
             }
             SchematicBuildManager.BuildSession session = SchematicBuildManager.createSession(
                 level, schStack, env.targetPos(), env.schematicFile()
             );
             if (session == null) {
-                wishData.sendReplyToPhone(level, req.computerPos(), "能工智人", "蓝图「" + env.schematicFile() + "」加载失败或该处已完全建好！", true);
+                wishData.sendReplyToPhone(
+                    level, req.computerPos(), StationMessages.biocomputerSender(),
+                    Component.translatable("message.biocomputer_maid_bridge.direct.schematic_load_failed", env.schematicFile()),
+                    true
+                );
                 continue;
             }
             BlockPos schMin = session.minX <= session.maxX ? new BlockPos(session.minX, session.minY, session.minZ) : env.targetPos();
             BlockPos schMax = session.minX <= session.maxX ? new BlockPos(session.maxX, session.maxY, session.maxZ) : env.targetPos();
             if (!canPlayerModifyArea(level, opSp, env.targetPos(), schMin, schMax)) {
                 SchematicBuildManager.cleanupSession(level, session.jobId);
-                wishData.sendReplyToPhone(level, req.computerPos(), "能工智人", "操作者对蓝图实际覆盖范围缺少交互权限，已拦截蓝图立项！", true);
+                wishData.sendReplyToPhone(
+                    level, req.computerPos(), StationMessages.biocomputerSender(),
+                    Component.translatable("message.biocomputer_maid_bridge.biocomputer.schematic_area_no_permission"), true
+                );
                 continue;
             }
 
@@ -208,10 +237,13 @@ public final class BridgeComputerOperations {
                 SchematicBuildManager.cleanupSession(level, session.jobId);
             }
             wishData.sendReplyToPhone(
-                level, req.computerPos(), "【" + station.getStationName() + "】",
+                level, req.computerPos(), StationMessages.stationSender(station.getStationName()),
                 recruited > 0
-                    ? ("蓝图「" + session.schematicName + "」已立项！共征召 " + recruited + " 名女仆开工（清场 " + session.clearTargets.size() + " 格，建 " + session.buildEntries.size() + " 格）")
-                    : ("蓝图「" + session.schematicName + "」立项失败：休息站任务队列已满！"),
+                    ? Component.translatable(
+                        "message.biocomputer_maid_bridge.biocomputer.schematic_started",
+                        session.schematicName, recruited, session.clearTargets.size(), session.buildEntries.size()
+                    )
+                    : Component.translatable("message.biocomputer_maid_bridge.direct.schematic_queue_full", session.schematicName),
                 recruited <= 0
             );
         }
@@ -263,8 +295,8 @@ public final class BridgeComputerOperations {
                 if (opSp == null || !canPlayerModifyArea(ctx.level(), opSp, area.center(), area.minPos(), area.maxPos())) {
                     if (effectiveOp != null) {
                         PhoneWishData.get(ctx.level()).pushDirectNotification(
-                            ctx.level(), effectiveOp, compKey, "【" + station.getStationName() + "】",
-                            "操作者不在线或对目标区域缺少方块交互权限，已拦截派单！", true
+                            ctx.level(), effectiveOp, compKey, StationMessages.stationSender(station.getStationName()),
+                            Component.translatable("message.biocomputer_maid_bridge.biocomputer.dispatch_no_permission"), true
                         );
                     }
                     return;
@@ -319,8 +351,8 @@ public final class BridgeComputerOperations {
                 if (opSp == null || !canPlayerModifyArea(ctx.level(), opSp, area.center(), area.minPos(), area.maxPos())) {
                     if (effectiveOp != null) {
                         PhoneWishData.get(ctx.level()).pushDirectNotification(
-                            ctx.level(), effectiveOp, compKey, "【" + station.getStationName() + "】",
-                            "操作者不在线或对目标区域缺少方块交互权限，已拦截外部女仆任务派单！", true
+                            ctx.level(), effectiveOp, compKey, StationMessages.stationSender(station.getStationName()),
+                            Component.translatable("message.biocomputer_maid_bridge.biocomputer.dispatch_ext_no_permission"), true
                         );
                     }
                     return;
@@ -620,7 +652,12 @@ public final class BridgeComputerOperations {
             ctx -> {
                 String msg = textAt(ctx, 0);
                 if (!msg.isBlank()) {
-                    PhoneWishData.get(ctx.level()).sendReplyToPhone(ctx.level(), ctx.position(), "能工智人", msg);
+                    PhoneWishData.get(ctx.level()).sendReplyToPhone(
+                        ctx.level(), ctx.position(),
+                        StationMessages.biocomputerSender(),
+                        Component.literal(msg.trim()),
+                        PhoneWishData.looksLikeErrorText(msg)
+                    );
                 }
             }
         );
@@ -753,7 +790,10 @@ public final class BridgeComputerOperations {
                 PhoneWishData wishData = PhoneWishData.get(ctx.level());
                 PhoneWishData.WishEnvelope env = wishData.getActiveWish(ctx.level().dimension().location(), ctx.position());
                 if (env == null || env.schematicStackTag() == null || env.schematicStackTag().isEmpty()) {
-                    wishData.sendReplyToPhone(ctx.level(), ctx.position(), "能工智人", "未附带有效的机械动力蓝图！请在手机底部附件栏选好蓝图后再发愿望。", true);
+                    wishData.sendReplyToPhone(
+                        ctx.level(), ctx.position(), StationMessages.biocomputerSender(),
+                        Component.translatable("message.biocomputer_maid_bridge.biocomputer.schematic_missing"), true
+                    );
                     return;
                 }
 
@@ -765,7 +805,10 @@ public final class BridgeComputerOperations {
                     }
                 }
                 if (PENDING_SCHEMATIC_BUILDS.size() >= MAX_PENDING_SCHEMATIC_BUILDS) {
-                    wishData.sendReplyToPhone(ctx.level(), ctx.position(), "能工智人", "蓝图立项队列已满，请稍后再试！", true);
+                    wishData.sendReplyToPhone(
+                        ctx.level(), ctx.position(), StationMessages.biocomputerSender(),
+                        Component.translatable("message.biocomputer_maid_bridge.biocomputer.schematic_queue_full"), true
+                    );
                     return;
                 }
                 PENDING_SCHEMATIC_BUILDS.offer(new PendingSchematicBuild(
@@ -804,8 +847,8 @@ public final class BridgeComputerOperations {
                 if (env != null && env.senderDim() != null && !env.senderDim().equals(ctx.level().dimension().location())) {
                     if (env.senderUuid() != null) {
                         PhoneWishData.get(ctx.level()).pushDirectNotification(
-                            ctx.level(), env.senderUuid(), compKey, "【" + station.getStationName() + "】",
-                            "愿望发送维度与当前能工智人所在维度不一致，已拦截防错维作业！", true
+                            ctx.level(), env.senderUuid(), compKey, StationMessages.stationSender(station.getStationName()),
+                            Component.translatable("message.biocomputer_maid_bridge.biocomputer.job_dim_mismatch"), true
                         );
                     }
                     return;
@@ -840,8 +883,8 @@ public final class BridgeComputerOperations {
                     if (opSp == null || !canPlayerModifyArea(ctx.level(), opSp, area.center(), area.minPos(), area.maxPos())) {
                         if (notifyPlayer != null) {
                             PhoneWishData.get(ctx.level()).pushDirectNotification(
-                                ctx.level(), notifyPlayer, compKey, "【" + station.getStationName() + "】",
-                                "操作者不在线或对目标区域缺少方块交互权限，已拦截该作业！", true
+                                ctx.level(), notifyPlayer, compKey, StationMessages.stationSender(station.getStationName()),
+                                Component.translatable("message.biocomputer_maid_bridge.biocomputer.job_no_permission"), true
                             );
                         }
                         return;
@@ -852,8 +895,12 @@ public final class BridgeComputerOperations {
                     if (!range.withinLimit()) {
                         if (notifyPlayer != null) {
                             PhoneWishData.get(ctx.level()).pushDirectNotification(
-                                ctx.level(), notifyPlayer, compKey, "【" + station.getStationName() + "】",
-                                "区块挖矿选区跨越 " + range.spanX() + "×" + range.spanZ() + " 区块，单次最多支持 2×2（4 个）区块！", true
+                                ctx.level(), notifyPlayer, compKey, StationMessages.stationSender(station.getStationName()),
+                                Component.translatable(
+                                    "message.biocomputer_maid_bridge.biocomputer.mining_chunk_limit",
+                                    range.spanX(), range.spanZ()
+                                ),
+                                true
                             );
                         }
                         return;
@@ -862,8 +909,8 @@ public final class BridgeComputerOperations {
                     if (opSp == null || !canPlayerModifyChunks(ctx.level(), opSp, range, area.center().getY())) {
                         if (notifyPlayer != null) {
                             PhoneWishData.get(ctx.level()).pushDirectNotification(
-                                ctx.level(), notifyPlayer, compKey, "【" + station.getStationName() + "】",
-                                "你对目标挖矿区块缺少方块交互权限，已拦截区块采矿！", true
+                                ctx.level(), notifyPlayer, compKey, StationMessages.stationSender(station.getStationName()),
+                                Component.translatable("message.biocomputer_maid_bridge.biocomputer.mining_no_permission"), true
                             );
                         }
                         return;

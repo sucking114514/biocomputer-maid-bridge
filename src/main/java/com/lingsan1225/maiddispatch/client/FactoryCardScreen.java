@@ -216,8 +216,8 @@ public class FactoryCardScreen extends AbstractContainerScreen<FactoryCardMenu> 
         g.blit(CLIPBOARD_TEX, x, y, 0, 0, GUI_W, GUI_H, GUI_W, GUI_H);
 
         // 2. 顶部双栏墨字标题（无阴影，避免浅色纸面发虚重影）
-        drawCenteredNoShadow(g, "原料", x + 73, y + 36, 0xFF3B2E26);
-        drawCenteredNoShadow(g, "产物", x + 183, y + 36, 0xFF3B2E26);
+        drawCenteredNoShadow(g, Component.translatable("gui.biocomputer_maid_bridge.factory_card.col_inputs").getString(), x + 73, y + 36, 0xFF3B2E26);
+        drawCenteredNoShadow(g, Component.translatable("gui.biocomputer_maid_bridge.factory_card.col_outputs").getString(), x + 183, y + 36, 0xFF3B2E26);
 
         // 3. 左栏（原料口 A/B/C...）与右栏（产物口 X/Y/Z...）
         renderColumn(g, x, y, cachedLeftRows, leftScroll, false, mouseX, mouseY);
@@ -244,7 +244,9 @@ public class FactoryCardScreen extends AbstractContainerScreen<FactoryCardMenu> 
         int qtyCenter = (qtyX0 + qtyX1) / 2;
 
         if (rows.isEmpty()) {
-            String emptyTip = isOutput ? "潜行右键容器绑产物口" : "右键容器绑原料口";
+            String emptyTip = Component.translatable(isOutput
+                ? "gui.biocomputer_maid_bridge.factory_card.empty_outputs"
+                : "gui.biocomputer_maid_bridge.factory_card.empty_inputs").getString();
             drawCenteredNoShadow(g, emptyTip, colLeft + 48, y + 96, 0xFF8D7A67);
             return;
         }
@@ -286,7 +288,7 @@ public class FactoryCardScreen extends AbstractContainerScreen<FactoryCardMenu> 
                 int by0 = rowY + 10;
                 g.fill(bx0, by0, bx0 + 38, by0 + 12, 0xFF2E7D6F);
                 g.renderOutline(bx0, by0, 38, 12, 0xFF1C4E45);
-                drawCenteredNoShadow(g, "可复用", qtyCenter, by0 + 2, 0xFFE8FFF8);
+                drawCenteredNoShadow(g, Component.translatable("gui.biocomputer_maid_bridge.factory_card.reusable_badge").getString(), qtyCenter, by0 + 2, 0xFFE8FFF8);
             } else {
                 String numStr = String.valueOf(r.entry().count());
                 drawCenteredNoShadow(g, numStr, qtyCenter, rowY + 12, r.entry().hasItem() ? 0xFF3B2E26 : 0xFF9A8870);
@@ -321,7 +323,7 @@ public class FactoryCardScreen extends AbstractContainerScreen<FactoryCardMenu> 
         int ty = y + FORMULA_TRAY_Y;
 
         // 标题严格按要求为「合成配方」
-        g.drawString(this.font, "合成配方", tx + 6, ty + 3, 0xFF6A5848, false);
+        g.drawString(this.font, Component.translatable("gui.biocomputer_maid_bridge.factory_card.formula_title"), tx + 6, ty + 3, 0xFF6A5848, false);
 
         // 左侧 [+] 按钮高亮反馈
         int px = x + FORMULA_PLUS_X;
@@ -334,8 +336,8 @@ public class FactoryCardScreen extends AbstractContainerScreen<FactoryCardMenu> 
         List<FormulaEntry> fIn = spec.formulaInputs();
         List<FormulaEntry> fOut = spec.formulaOutputs();
         if (fIn.isEmpty() && fOut.isEmpty()) {
-            // 未导入合成配方时，用浅色字写「请从JEI导入配方」
-            g.drawString(this.font, "请从JEI导入配方", px + 26, py + 5, 0xFF9B8A74, false);
+            // 未导入合成配方时，用浅色字提示从 JEI 导入
+            g.drawString(this.font, Component.translatable("gui.biocomputer_maid_bridge.factory_card.formula_empty"), px + 26, py + 5, 0xFF9B8A74, false);
             return;
         }
 
@@ -421,10 +423,10 @@ public class FactoryCardScreen extends AbstractContainerScreen<FactoryCardMenu> 
         int py = y + FORMULA_PLUS_Y;
         if (mouseX >= px && mouseX < px + 18 && mouseY >= py && mouseY < py + 18) {
             List<Component> tips = List.of(
-                Component.literal("§e从 JEI 导入合成配方"),
-                Component.literal("§7在右侧 JEI 查看任意配方，点击配方内的「+」即可导入此处"),
-                Component.literal("§7再把下方物品直接拖到上方 A~Z 对应口位即可"),
-                Component.literal("§8（左键点击此按钮可清空已导入的合成配方）")
+                Component.translatable("gui.biocomputer_maid_bridge.factory_card.tip_jei_title"),
+                Component.translatable("gui.biocomputer_maid_bridge.factory_card.tip_jei_line1"),
+                Component.translatable("gui.biocomputer_maid_bridge.factory_card.tip_jei_line2"),
+                Component.translatable("gui.biocomputer_maid_bridge.factory_card.tip_jei_clear")
             );
             g.renderComponentTooltip(this.font, tips, mouseX, mouseY);
             return;
@@ -435,9 +437,9 @@ public class FactoryCardScreen extends AbstractContainerScreen<FactoryCardMenu> 
             if (mouseX >= hb.x() && mouseX < hb.x() + 18 && mouseY >= hb.y() && mouseY < hb.y() + 18) {
                 List<Component> tips = new ArrayList<>();
                 tips.add(hb.entry().stack().getHoverName().copy().append(Component.literal(" §e×" + hb.entry().count())));
-                tips.add(Component.literal(hb.isOutput()
-                    ? "§a按住拖到上方右侧产物口（X/Y/Z）"
-                    : "§b按住拖到上方左侧原料口（A/B/C）"));
+                tips.add(Component.translatable(hb.isOutput()
+                    ? "gui.biocomputer_maid_bridge.factory_card.tip_drag_output"
+                    : "gui.biocomputer_maid_bridge.factory_card.tip_drag_input"));
                 g.renderComponentTooltip(this.font, tips, mouseX, mouseY);
                 return;
             }
@@ -473,15 +475,17 @@ public class FactoryCardScreen extends AbstractContainerScreen<FactoryCardMenu> 
             // 字母坐标提示
             if (mouseX >= colLeft && mouseX < slotX - 2 && mouseY >= slotY && mouseY < slotY + 18) {
                 g.renderComponentTooltip(this.font, List.of(
-                    Component.literal((isOutput ? "§e产物口 [" : "§b原料口 [") + r.code() + "]"),
-                    Component.literal("§7容器坐标：(" + r.pos().toShortString() + ")")
+                    Component.translatable(isOutput
+                        ? "gui.biocomputer_maid_bridge.factory_card.tip_port_output"
+                        : "gui.biocomputer_maid_bridge.factory_card.tip_port_input", r.code()),
+                    Component.translatable("gui.biocomputer_maid_bridge.factory_card.tip_port_pos", r.pos().toShortString())
                 ), mouseX, mouseY);
                 return true;
             }
             // 同口 "+" 提示
             if (r.isLastOfPort() && mouseX >= colLeft + 2 && mouseX < colLeft + 14 && mouseY >= slotY + 18 && mouseY < slotY + 27) {
                 g.renderComponentTooltip(this.font, List.of(
-                    Component.literal("§a给容器 [" + r.code() + "] 追加一种物品")
+                    Component.translatable("gui.biocomputer_maid_bridge.factory_card.tip_port_add_item", r.code())
                 ), mouseX, mouseY);
                 return true;
             }
@@ -490,12 +494,12 @@ public class FactoryCardScreen extends AbstractContainerScreen<FactoryCardMenu> 
                 if (r.entry().hasItem()) {
                     List<Component> tips = new ArrayList<>();
                     tips.add(r.entry().stack().getHoverName());
-                    tips.add(Component.literal("§7右键清空此槽 · 可从下方合成配方或 JEI 拖入替换"));
+                    tips.add(Component.translatable("gui.biocomputer_maid_bridge.factory_card.tip_slot_filled"));
                     g.renderComponentTooltip(this.font, tips, mouseX, mouseY);
                 } else {
                     g.renderComponentTooltip(this.font, List.of(
-                        Component.literal("§7从下方「合成配方」或右侧 JEI 拖入物品到此槽"),
-                        Component.literal("§8（同容器多余空行右键可删除）")
+                        Component.translatable("gui.biocomputer_maid_bridge.factory_card.tip_slot_empty1"),
+                        Component.translatable("gui.biocomputer_maid_bridge.factory_card.tip_slot_empty2")
                     ), mouseX, mouseY);
                 }
                 return true;
@@ -503,10 +507,10 @@ public class FactoryCardScreen extends AbstractContainerScreen<FactoryCardMenu> 
             // 数量滚轮区提示
             if (mouseX >= qtyX0 && mouseX <= qtyX1 && mouseY >= rowY + 2 && mouseY <= rowY + ROW_H - 2) {
                 List<Component> tips = new ArrayList<>();
-                tips.add(Component.literal("§e滚轮调节数量 §7(Shift ±10)"));
+                tips.add(Component.translatable("gui.biocomputer_maid_bridge.factory_card.tip_qty_scroll"));
                 if (!isOutput) {
-                    tips.add(Component.literal("§a数量为 1 时再向下滚 → 切换为「可复用」"));
-                    tips.add(Component.literal("§7（模具/催化剂/耐久工具，不随批数重复消耗）"));
+                    tips.add(Component.translatable("gui.biocomputer_maid_bridge.factory_card.tip_qty_reusable1"));
+                    tips.add(Component.translatable("gui.biocomputer_maid_bridge.factory_card.tip_qty_reusable2"));
                 }
                 g.renderComponentTooltip(this.font, tips, mouseX, mouseY);
                 return true;

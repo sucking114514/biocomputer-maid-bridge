@@ -25,13 +25,14 @@ public final class CourierTooltipHandler {
         BackpackCourierBinding binding = BackpackCourierBinding.get(stack);
         if (binding == null) return;
 
-        String ownerPart = (binding.ownerName() == null || binding.ownerName().isBlank())
-            ? ""
-            : " (" + binding.ownerName() + ")";
+        Component targetComp = binding.displayBackpackComponent().copy();
+        if (binding.ownerName() != null && !binding.ownerName().isBlank()) {
+            targetComp = Component.empty().append(targetComp).append(Component.literal(" (" + binding.ownerName() + ")"));
+        }
         event.getToolTip().add(
             Component.translatable(
                 "tooltip.biocomputer_maid_bridge.wireless_io.courier_bound",
-                binding.displayBackpackLabel() + ownerPart
+                targetComp
             ).withStyle(ChatFormatting.AQUA)
         );
         event.getToolTip().add(

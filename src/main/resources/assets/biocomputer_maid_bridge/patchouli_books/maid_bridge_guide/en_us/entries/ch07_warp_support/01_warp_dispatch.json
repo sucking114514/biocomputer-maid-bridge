@@ -26,7 +26,7 @@
     {
       "type": "patchouli:text",
       "title": "How to Use & Example",
-      "text": "$(sec)How to Use:$() Open the station's $(hl)Support$() tab and slot the upgrade top-left until 'Warp Ready' lights up!$(br2)$(sec)Example:$() Keep one safe Overworld mega-base and still run full construction and logistics in the Nether or End."
+      "text": "$(sec)How to Use:$() Open the station's $(hl)Support$() tab and slot the upgrade top-left until 'Cross-Dim Ready' lights up!$(br2)$(sec)Example:$() Keep one safe Overworld mega-base and still run full construction and logistics in the Nether or End."
     },
     {
       "type": "patchouli:text",

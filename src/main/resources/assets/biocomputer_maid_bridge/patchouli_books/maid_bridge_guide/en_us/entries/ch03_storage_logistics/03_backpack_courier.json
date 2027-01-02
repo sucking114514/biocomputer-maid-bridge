@@ -26,12 +26,12 @@
     {
       "type": "patchouli:text",
       "title": "How to Use",
-      "text": "$(sec)Single-I/O Two-Way:$()$(br)1. Put $(hl)Courier Upgrade$() into your backpack, insert one $(item)Wireless I/O$(), click $(hl)Bind$().$(br)2. Place it in the station with a unique tag (e.g. Loot1, Build).$(br)3. Use the $(hl)Target IO$() toggle in Logistics to pick one bag or All Bags!"
+      "text": "$(sec)Single-IO Two-Way:$()$(br)1. Put $(hl)Courier Upgrade$() into your backpack, insert one $(item)Wireless IO$(), click $(hl)Bind$().$(br)2. Place it in the station with a unique tag (e.g. Loot1, Build).$(br)3. Use the $(hl)Target IO$() toggle in Logistics to pick one bag or All Bags!"
     },
     {
       "type": "patchouli:text",
       "title": "Example & Tips",
-      "text": "$(sec)Example:$() Full bag in the Nether? Hit Collect Backpack to empty unlocked loot back home, then attach 64 Torches and hit Restock Backpack!$(br2)$(tip)Tips:$()$(br)$(li)Lock slots with Backpack Memory Settings to keep essentials.$(br)$(li)Click Unbind anytime to reuse the Wireless I/O."
+      "text": "$(sec)Example:$() Full bag in the Nether? Hit Collect Backpack to empty unlocked loot back home, then attach 64 Torches and hit Restock Backpack!$(br2)$(tip)Tips:$()$(br)$(li)Lock slots with Backpack Memory Settings to keep essentials.$(br)$(li)Click Clear anytime to unbind and reuse the Wireless IO."
     }
   ],
   "flag": "mod:sophisticatedbackpacks"

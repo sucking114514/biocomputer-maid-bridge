@@ -13,6 +13,7 @@ import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.ListTag;
 import net.minecraft.nbt.Tag;
 import net.minecraft.network.chat.Component;
+import net.minecraft.network.chat.MutableComponent;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
@@ -183,14 +184,19 @@ public class FactoryContractCardItem extends Item {
             return sum;
         }
 
-        /** 友好产线显示名：优先自定义标签，否则取第一个已配产物名 */
-        public String displayTitle() {
-            if (label != null && !label.isBlank()) return label;
+        /** 友好产线显示名组件：优先自定义标签，否则取第一个已配产物名（端侧隔离安全） */
+        public Component displayTitleComponent() {
+            if (label != null && !label.isBlank()) return Component.literal(label);
             ItemStack primary = outputItem();
             if (!primary.isEmpty()) {
-                return primary.getHoverName().getString() + "产线";
+                return Component.translatable("tooltip.biocomputer_maid_bridge.factory_card.line_named", primary.getHoverName());
             }
-            return "未命名产线";
+            return Component.translatable("tooltip.biocomputer_maid_bridge.factory_card.line_unnamed");
+        }
+
+        /** 友好产线显示名：优先自定义标签，否则取第一个已配产物名 */
+        public String displayTitle() {
+            return displayTitleComponent().getString();
         }
 
         // ---- 向下兼容旧版单口访问器 ----
@@ -315,8 +321,9 @@ public class FactoryContractCardItem extends Item {
             if (player instanceof ServerPlayer sp) {
                 BridgeSounds.playSuccess(sp);
             }
-            player.displayClientMessage(Component.literal(
-                "§a[工厂标记卡] §f已绑定机械动力库存网 §b" + createNet.toString().substring(0, 8)
+            player.displayClientMessage(Component.translatable(
+                "message.biocomputer_maid_bridge.factory_card.bound_create_net",
+                createNet.toString().substring(0, 8)
             ), true);
             return InteractionResult.SUCCESS;
         }
@@ -324,9 +331,9 @@ public class FactoryContractCardItem extends Item {
         // 2. 校验目标方块是否支持物品输入/输出
         IItemHandler handler = WirelessIORouter.getBlockItemHandler(sl, pos);
         if (handler == null) {
-            player.displayClientMessage(Component.literal(ModCompat.isCreateLoaded()
-                ? "§c[工厂标记卡] §f该方块没有可交互物品槽（也非机械动力物流节点）。"
-                : "§c[工厂标记卡] §f该方块没有可交互物品槽。"), true);
+            player.displayClientMessage(Component.translatable(ModCompat.isCreateLoaded()
+                ? "message.biocomputer_maid_bridge.factory_card.no_item_handler_create"
+                : "message.biocomputer_maid_bridge.factory_card.no_item_handler"), true);
             if (player instanceof ServerPlayer sp) {
                 BridgeSounds.playFail(sp);
             }
@@ -366,12 +373,17 @@ public class FactoryContractCardItem extends Item {
             if (player instanceof ServerPlayer sp) {
                 BridgeSounds.playPersonal(sp, SoundEvents.AMETHYST_BLOCK_CHIME, SoundSource.PLAYERS, 0.8f, 1.32f);
             }
-            String desc = newEntries.isEmpty()
-                ? "§7（待配置产物，右键空气打开剪贴板）"
-                : ("§b" + summarizeEntries(newEntries));
-            player.displayClientMessage(Component.literal(
-                "§a[工厂标记卡] §f已绑定产物口 §e[" + code + "] §7(" + pos.toShortString() + ") " + desc
-            ), true);
+            if (newEntries.isEmpty()) {
+                player.displayClientMessage(Component.translatable(
+                    "message.biocomputer_maid_bridge.factory_card.bound_output_empty",
+                    code, pos.toShortString()
+                ), true);
+            } else {
+                player.displayClientMessage(Component.translatable(
+                    "message.biocomputer_maid_bridge.factory_card.bound_output",
+                    code, pos.toShortString(), summarizeEntries(newEntries)
+                ), true);
+            }
             return InteractionResult.SUCCESS;
         } else {
             // 普通右键：登记或更新原料输入口（优先分配 A, B, C...）
@@ -393,12 +405,17 @@ public class FactoryContractCardItem extends Item {
             if (player instanceof ServerPlayer sp) {
                 BridgeSounds.playPersonal(sp, SoundEvents.AMETHYST_BLOCK_CHIME, SoundSource.PLAYERS, 0.8f, 0.96f);
             }
-            String desc = snapEntries.isEmpty()
-                ? "§7（空容器：右键空气打开剪贴板配置或导入JEI配方）"
-                : ("§a已快照 " + summarizeEntries(snapEntries));
-            player.displayClientMessage(Component.literal(
-                "§a[工厂标记卡] §f已绑定原料口 §b[" + code + "] §7(" + pos.toShortString() + ") " + desc
-            ), true);
+            if (snapEntries.isEmpty()) {
+                player.displayClientMessage(Component.translatable(
+                    "message.biocomputer_maid_bridge.factory_card.bound_input_empty",
+                    code, pos.toShortString()
+                ), true);
+            } else {
+                player.displayClientMessage(Component.translatable(
+                    "message.biocomputer_maid_bridge.factory_card.bound_input",
+                    code, pos.toShortString(), summarizeEntries(snapEntries)
+                ), true);
+            }
             return InteractionResult.SUCCESS;
         }
     }
@@ -459,37 +476,48 @@ public class FactoryContractCardItem extends Item {
 
     @Override
     public void appendHoverText(ItemStack stack, TooltipContext context, List<Component> tooltip, TooltipFlag flag) {
-        tooltip.add(Component.literal("右键容器：绑定原料口(A/B/C) · 潜行右键：绑定产物口(X/Y/Z)").withStyle(ChatFormatting.GRAY));
-        tooltip.add(Component.literal("左键已绑容器：取消绑定 · 右键空气：打开工艺单剪贴板").withStyle(ChatFormatting.GRAY));
+        tooltip.add(Component.translatable("tooltip.biocomputer_maid_bridge.factory_card.usage1").withStyle(ChatFormatting.GRAY));
+        tooltip.add(Component.translatable(ModCompat.isCreateLoaded()
+            ? "tooltip.biocomputer_maid_bridge.factory_card.usage2"
+            : "tooltip.biocomputer_maid_bridge.factory_card.usage2_standalone").withStyle(ChatFormatting.GRAY));
         HolderLookup.Provider registries = context.registries();
         if (registries == null) return;
         ContractSpec spec = readSpec(stack, registries);
         if (!spec.label().isBlank()) {
-            tooltip.add(Component.literal("产线：" + spec.label()).withStyle(ChatFormatting.GOLD));
+            tooltip.add(Component.translatable("tooltip.biocomputer_maid_bridge.factory_card.line_label", spec.label()).withStyle(ChatFormatting.GOLD));
         }
         if (!spec.inputPorts().isEmpty()) {
-            StringBuilder sb = new StringBuilder("原料口(" + spec.inputPorts().size() + ")：");
-            for (int i = 0; i < Math.min(3, spec.inputPorts().size()); i++) {
-                PortBinding b = spec.inputPorts().get(i);
-                if (i > 0) sb.append("、");
-                sb.append(b.code()).append(":").append(summarizeEntriesShort(b.items()));
-            }
-            if (spec.inputPorts().size() > 3) sb.append("…");
-            tooltip.add(Component.literal(sb.toString()).withStyle(ChatFormatting.AQUA));
+            tooltip.add(Component.translatable(
+                "tooltip.biocomputer_maid_bridge.factory_card.inputs",
+                spec.inputPorts().size(),
+                buildPortsTooltipSummary(spec.inputPorts())
+            ).withStyle(ChatFormatting.AQUA));
         }
         if (!spec.outputPorts().isEmpty()) {
-            StringBuilder sb = new StringBuilder("产物口(" + spec.outputPorts().size() + ")：");
-            for (int i = 0; i < Math.min(3, spec.outputPorts().size()); i++) {
-                PortBinding b = spec.outputPorts().get(i);
-                if (i > 0) sb.append("、");
-                sb.append(b.code()).append(":").append(summarizeEntriesShort(b.items()));
-            }
-            if (spec.outputPorts().size() > 3) sb.append("…");
-            tooltip.add(Component.literal(sb.toString()).withStyle(ChatFormatting.YELLOW));
+            tooltip.add(Component.translatable(
+                "tooltip.biocomputer_maid_bridge.factory_card.outputs",
+                spec.outputPorts().size(),
+                buildPortsTooltipSummary(spec.outputPorts())
+            ).withStyle(ChatFormatting.YELLOW));
         }
         if (ModCompat.isCreateLoaded() && spec.networkId() != null) {
-            tooltip.add(Component.literal("Create 库存网: " + spec.networkId().toString().substring(0, 8)).withStyle(ChatFormatting.LIGHT_PURPLE));
+            tooltip.add(Component.translatable(
+                "tooltip.biocomputer_maid_bridge.factory_card.create_network",
+                spec.networkId().toString().substring(0, 8)
+            ).withStyle(ChatFormatting.LIGHT_PURPLE));
         }
+    }
+
+    private static Component buildPortsTooltipSummary(List<PortBinding> ports) {
+        MutableComponent joined = Component.empty();
+        int lim = Math.min(3, ports.size());
+        for (int i = 0; i < lim; i++) {
+            PortBinding b = ports.get(i);
+            if (i > 0) joined.append(Component.translatable("tooltip.biocomputer_maid_bridge.factory_card.list_sep"));
+            joined.append(Component.literal(b.code() + ":")).append(summarizeEntriesShort(b.items()));
+        }
+        if (ports.size() > 3) joined.append(Component.literal("…"));
+        return joined;
     }
 
     // ==================== 序列化 / 反序列化（向下兼容旧卡） ====================
@@ -755,23 +783,39 @@ public class FactoryContractCardItem extends Item {
         return out;
     }
 
-    private static String summarizeEntries(List<PortItemEntry> entries) {
-        List<String> parts = new ArrayList<>();
+    private static Component summarizeEntries(List<PortItemEntry> entries) {
+        MutableComponent joined = Component.empty();
+        int added = 0;
         for (PortItemEntry e : entries) {
             if (!e.hasItem()) continue;
-            parts.add(e.stack().getHoverName().getString() + " ×" + (e.reusable() ? "可复用" : e.count()));
+            if (added > 0) {
+                joined.append(Component.translatable("tooltip.biocomputer_maid_bridge.factory_card.list_sep"));
+            }
+            joined.append(e.reusable()
+                ? Component.translatable("message.biocomputer_maid_bridge.factory_card.entry_reusable", e.stack().getHoverName())
+                : Component.translatable("message.biocomputer_maid_bridge.factory_card.entry_count", e.stack().getHoverName(), e.count()));
+            added++;
         }
-        return parts.isEmpty() ? "未配物品" : String.join("、", parts);
+        return added == 0
+            ? Component.translatable("message.biocomputer_maid_bridge.factory_card.no_items")
+            : joined;
     }
 
-    private static String summarizeEntriesShort(List<PortItemEntry> entries) {
+    private static Component summarizeEntriesShort(List<PortItemEntry> entries) {
         for (PortItemEntry e : entries) {
             if (e.hasItem()) {
-                String suffix = entries.size() > 1 ? "等" : "";
-                return e.stack().getHoverName().getString() + "×" + (e.reusable() ? "复用" : e.count()) + suffix;
+                boolean more = entries.size() > 1;
+                if (e.reusable()) {
+                    return Component.translatable(more
+                        ? "tooltip.biocomputer_maid_bridge.factory_card.entry_reusable_more"
+                        : "tooltip.biocomputer_maid_bridge.factory_card.entry_reusable", e.stack().getHoverName());
+                }
+                return Component.translatable(more
+                    ? "tooltip.biocomputer_maid_bridge.factory_card.entry_count_more"
+                    : "tooltip.biocomputer_maid_bridge.factory_card.entry_count", e.stack().getHoverName(), e.count());
             }
         }
-        return "空";
+        return Component.translatable("tooltip.biocomputer_maid_bridge.factory_card.port_empty");
     }
 
     @Nullable

@@ -336,8 +336,9 @@ public final class PhoneSelectionRenderer {
             if (lastWorkspaceRemoveHintTick == Long.MIN_VALUE || Math.abs(gt - lastWorkspaceRemoveHintTick) >= 15L) {
                 lastWorkspaceRemoveHintTick = gt;
                 WorkspaceBox hb = activeWorkspace.boxes().get(aimedWorkspaceIdx);
-                player.displayClientMessage(Component.literal(
-                    "§e工作区盒 #" + (aimedWorkspaceIdx + 1) + " (" + hb.sizeX() + "×" + hb.sizeY() + "×" + hb.sizeZ() + ") §7· §c左键移除此工作区"
+                player.displayClientMessage(Component.translatable(
+                    "message.biocomputer_maid_bridge.workspace_box_aim_hint",
+                    aimedWorkspaceIdx + 1, hb.sizeX(), hb.sizeY(), hb.sizeZ()
                 ), true);
             }
         }

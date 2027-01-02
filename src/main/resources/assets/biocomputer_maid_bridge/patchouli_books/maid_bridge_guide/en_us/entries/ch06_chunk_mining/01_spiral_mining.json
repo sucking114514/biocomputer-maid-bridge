@@ -22,7 +22,7 @@
     {
       "type": "patchouli:text",
       "title": "Tips & Pitfalls",
-      "text": "$(tip)Tips & Pitfalls:$()$(br)$(li)With Chapter 7's $(l:ch07_warp_support/01_warp_dispatch)Warp Upgrade$(/l), full-bag unloads record exact underground coords, warp to unload, and warp right back!$(br)$(li)Without Warp, maids walk up/down the stairs to unload.$(br)$(li)Avoid mining above underground base rooms."
+      "text": "$(tip)Tips & Pitfalls:$()$(br)$(li)With Chapter 7's $(l:ch07_warp_support/01_warp_dispatch)Warp Dispatch Upgrade$(/l), full-bag unloads record exact underground coords, warp to unload, and warp right back!$(br)$(li)Without Warp, maids walk up/down the stairs to unload.$(br)$(li)Avoid mining above underground base rooms."
     }
   ]
 }

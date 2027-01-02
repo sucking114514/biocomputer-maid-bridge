@@ -1,5 +1,5 @@
 {
-  "name": "Wireless I/O & Anti-Dump",
+  "name": "Wireless IO & Protect",
   "icon": "touhou_little_maid:wireless_io",
   "category": "biocomputer_maid_bridge:ch03_storage_logistics",
   "sortnum": 1,
@@ -7,7 +7,7 @@
     {
       "type": "patchouli:text",
       "title": "Purpose & Isolation",
-      "text": "$(sec)Purpose:$() Route dedicated chests cleanly and protect maid tools/food from dumping.$(br2)$(sec)Dual Exclusion:$() Put bound TLM $(item)Wireless I/O$() into the $(hl)Wireless I/O$() tab with tags (e.g. armory, bag).$(br2)$(warn)Isolation:$() Tagged chests are excluded from the shared Workspace pool—no loot pollution!"
+      "text": "$(sec)Purpose:$() Route dedicated chests cleanly and protect maid tools/food from dumping.$(br2)$(sec)Dual Exclusion:$() Put bound TLM $(item)Wireless IO$() into the $(hl)Wireless IO$() tab with tags (e.g. Armory, Player Backpack).$(br2)$(warn)Isolation:$() Tagged chests are excluded from the shared Workspace pool—no loot pollution!"
     },
     {
       "type": "patchouli:multiblock",
@@ -43,7 +43,7 @@
     {
       "type": "patchouli:text",
       "title": "How to Use",
-      "text": "$(sec)Two-Way Wireless I/O:$() One I/O handles both deposit & withdraw! Hover $(hl)?$() in the tab for standard tags (Armory, Toolbox, Player Bag).$(br2)$(sec)Anti-Dump & Food Slot:$() Left-click $(hl)38 slots$() for $(warn)Red X$(), right-click for Food Slot. Right 9 slots are JEI Ghost Filters."
+      "text": "$(sec)Two-Way Wireless IO:$() One Wireless IO handles both deposit & withdraw! Hover $(hl)?$() in the tab for standard tags (Armory, Toolbox, Player Backpack).$(br2)$(sec)Protect & Food Slot:$() Left-click $(hl)38 slots$() for $(warn)Red X$(), right-click for Food Slot. Right 9 slots are JEI Ghost Filters."
     },
     {
       "type": "patchouli:text",

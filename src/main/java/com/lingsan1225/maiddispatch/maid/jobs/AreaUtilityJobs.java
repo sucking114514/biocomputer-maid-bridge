@@ -4,10 +4,13 @@ import com.lingsan1225.maiddispatch.BiocomputerMaidBridge;
 import com.lingsan1225.maiddispatch.block.MaidRestStationBlockEntity;
 import com.lingsan1225.maiddispatch.data.StationTaskOrder;
 import com.lingsan1225.maiddispatch.maid.WirelessIORouter;
+import com.lingsan1225.maiddispatch.phone.StationMessages;
 import com.github.tartaricacid.touhoulittlemaid.entity.passive.EntityMaid;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.nbt.CompoundTag;
+import net.minecraft.network.chat.Component;
+import net.minecraft.network.chat.MutableComponent;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.sounds.SoundEvents;
@@ -116,7 +119,11 @@ public final class AreaUtilityJobs {
             lightRescanPass = 1;
             planOptimalTorchPositions(level, order);
             if (posQueue.isEmpty()) {
-                HiddenJobSupport.notifyPhone(level, station, order, "目标区域内所有地面光照均已 ≥ 7，无需插火把！");
+                HiddenJobSupport.notifyPhone(
+                    level, station, order,
+                    Component.translatable("message.biocomputer_maid_bridge.job.light.already_lit"),
+                    false
+                );
                 return StepResult.DONE;
             }
         }
@@ -140,8 +147,8 @@ public final class AreaUtilityJobs {
             // 消耗火把（女仆背包 → 工具箱/仓库 → 自动合成；合成失败立即放弃任务并触发统一报警）
             if (!consumeOrSupplyTorch(level, station, maid, order)) {
                 HiddenJobSupport.triggerShortageAbort(
-                    level, station, maid, order, "火把",
-                    "区域插火把中途缺货：已合理布放 " + doneCounter + " 根火把，缺少火把且工作区无法自动合成，已停工回座！"
+                    level, station, maid, order, Items.TORCH.getDescription(),
+                    Component.translatable("message.biocomputer_maid_bridge.job.light.missing_torch", doneCounter)
                 );
                 return StepResult.FAILED;
             }
@@ -166,8 +173,11 @@ public final class AreaUtilityJobs {
             }
         }
 
-        HiddenJobSupport.notifyPhone(level, station, order,
-            "区域舒适照明插火把完成！共合理布放 " + doneCounter + " 根火把（区域光照 ≥ 7）。");
+        HiddenJobSupport.notifyPhone(
+            level, station, order,
+            Component.translatable("message.biocomputer_maid_bridge.job.light.done", doneCounter),
+            false
+        );
         return StepResult.DONE;
     }
 
@@ -407,10 +417,13 @@ public final class AreaUtilityJobs {
             e -> e.isAlive() && !e.getItem().isEmpty() && !e.isRemoved());
 
         if (drops.isEmpty()) {
-            HiddenJobSupport.notifyPhone(level, station, order,
+            HiddenJobSupport.notifyPhone(
+                level, station, order,
                 doneCounter > 0
-                    ? ("掉落物清扫完毕！共捡取 " + doneCounter + " 件物品，准备归库。")
-                    : "目标区域内没有地面掉落物。");
+                    ? Component.translatable("message.biocomputer_maid_bridge.job.loot_sweep.done", doneCounter)
+                    : Component.translatable("message.biocomputer_maid_bridge.job.loot_sweep.empty"),
+                false
+            );
             return StepResult.DONE;
         }
 
@@ -455,8 +468,11 @@ public final class AreaUtilityJobs {
         if (WirelessIORouter.hasDepositableItem(level, station, maid, order.ioTag())) {
             return StepResult.NEED_TEMP_DEPOSIT;
         }
-        HiddenJobSupport.notifyPhone(level, station, order,
-            "女仆背包已满且没有可用存货容器，本次已清扫 " + doneCounter + " 件掉落物。", true);
+        HiddenJobSupport.notifyPhone(
+            level, station, order,
+            Component.translatable("message.biocomputer_maid_bridge.job.loot_sweep.backpack_full", doneCounter),
+            true
+        );
         return StepResult.DONE;
     }
 
@@ -476,14 +492,22 @@ public final class AreaUtilityJobs {
         ServerLevel stationLevel = WirelessIORouter.resolveStationLevel(level, station);
         net.minecraft.server.level.ServerPlayer actor = HiddenJobSupport.resolveOnlineOrderActor(level, maid);
         if (actor == null) {
-            HiddenJobSupport.notifyPhone(level, station, order, "旧仓库搬家需要下达指令的操作者在线，已暂停！", true);
+            HiddenJobSupport.notifyPhone(
+                level, station, order,
+                Component.translatable("message.biocomputer_maid_bridge.job.relocate.operator_offline"),
+                true
+            );
             return StepResult.FAILED;
         }
         if (!initialized) {
             initialized = true;
             scanSourceChestsForRelocate(level, stationLevel, station, order, actor);
             if (posQueue.isEmpty()) {
-                HiddenJobSupport.notifyPhone(level, station, order, "选区内未找到有权限搬空的旧仓库箱子！", true);
+                HiddenJobSupport.notifyPhone(
+                    level, station, order,
+                    Component.translatable("message.biocomputer_maid_bridge.job.relocate.no_chests"),
+                    true
+                );
                 return StepResult.FAILED;
             }
         }
@@ -555,8 +579,11 @@ public final class AreaUtilityJobs {
             posQueue.pollFirst();
         }
 
-        HiddenJobSupport.notifyPhone(level, station, order,
-            "旧仓库搬家完成！共搬空 " + secondaryCounter + " 个容器、转运 " + doneCounter + " 件物品，正在归库。");
+        HiddenJobSupport.notifyPhone(
+            level, station, order,
+            Component.translatable("message.biocomputer_maid_bridge.job.relocate.done", secondaryCounter, doneCounter),
+            false
+        );
         return StepResult.DONE;
     }
 
@@ -658,13 +685,20 @@ public final class AreaUtilityJobs {
                     planFarmWaterSpots(level, order);
                 } else {
                     waterShortageNotified = true;
-                    HiddenJobSupport.notifyPhone(level, station, order,
-                        "未在背包/工具箱/仓库中找到水桶，已跳过中心倒水并继续开荒播种！", false);
+                    HiddenJobSupport.notifyPhone(
+                        level, station, order,
+                        Component.translatable("message.biocomputer_maid_bridge.job.farm.no_water_bucket"),
+                        false
+                    );
                 }
             }
             scanTillableSpots(level, order);
             if (waterQueue.isEmpty() && posQueue.isEmpty()) {
-                HiddenJobSupport.notifyPhone(level, station, order, "选区内没有可开荒耕种的草地/泥土格！");
+                HiddenJobSupport.notifyPhone(
+                    level, station, order,
+                    Component.translatable("message.biocomputer_maid_bridge.job.farm.no_soil"),
+                    false
+                );
                 return StepResult.DONE;
             }
         }
@@ -688,8 +722,11 @@ public final class AreaUtilityJobs {
             if (waterBucket.isEmpty()) {
                 if (!waterShortageNotified) {
                     waterShortageNotified = true;
-                    HiddenJobSupport.notifyPhone(level, station, order,
-                        "背包/工具箱/仓库中的水桶已用完，剩余中心格转为普通耕地继续开荒播种！", false);
+                    HiddenJobSupport.notifyPhone(
+                        level, station, order,
+                        Component.translatable("message.biocomputer_maid_bridge.job.farm.water_bucket_exhausted"),
+                        false
+                    );
                 }
                 // 无水桶时把尚未倒水的中心格重新补回待耕队列，避免正中心留下一格没种
                 while (!waterQueue.isEmpty()) {
@@ -772,8 +809,8 @@ public final class AreaUtilityJobs {
                     level, station, maid, order.ioTag(), HiddenJobSupport.ToolKind.HOE, groundState, false, opId
                 )) {
                     HiddenJobSupport.triggerShortageAbort(
-                        level, station, maid, order, "锄头",
-                        "一键开荒缺少可用锄头且工作区无法自动合成（已耕地 " + doneCounter + " 格、播种 " + secondaryCounter + " 格），已停工回座！"
+                        level, station, maid, order, HiddenJobSupport.ToolKind.HOE.displayComponent(),
+                        Component.translatable("message.biocomputer_maid_bridge.job.farm.missing_hoe", doneCounter, secondaryCounter)
                     );
                     return StepResult.FAILED;
                 }
@@ -800,12 +837,15 @@ public final class AreaUtilityJobs {
                 } else {
                     ItemStack seed = pullSeedForPlanting(level, station, maid, order, preferredSeed);
                     if (seed.isEmpty()) {
-                        String seedName = preferredSeed != null
-                            ? preferredSeed.getDescription().getString()
-                            : "可用种子（小麦种子/胡萝卜/马铃薯/甜菜根种子）";
+                        Component seedComp = preferredSeed != null
+                            ? preferredSeed.getDescription()
+                            : Component.translatable("message.biocomputer_maid_bridge.job.farm.any_seed");
                         HiddenJobSupport.triggerShortageAbort(
-                            level, station, maid, order, seedName,
-                            "开荒播种缺少「" + seedName + "」且工作区无法自动补齐（已耕地 " + doneCounter + " 格、播种 " + secondaryCounter + " 格），已停工回座！"
+                            level, station, maid, order, seedComp,
+                            Component.translatable(
+                                "message.biocomputer_maid_bridge.job.farm.missing_seed",
+                                seedComp, doneCounter, secondaryCounter
+                            )
                         );
                         return StepResult.FAILED;
                     }
@@ -831,13 +871,17 @@ public final class AreaUtilityJobs {
             return StepResult.CONTINUE;
         }
 
-        String waterPart = waterPlacedCounter > 0 ? ("布设水源 " + waterPlacedCounter + " 处，") : "";
-        String lightPart = unplantableLightCounter > 0
-            ? ("（另有 " + unplantableLightCounter + " 格因光照不足或环境不满足无法存活，建议补放火把后再补种）")
-            : "";
-        String eatenPart = formatSeedEatenSuffix();
-        HiddenJobSupport.notifyPhone(level, station, order,
-            "一键开荒完成！共" + waterPart + "耕地 " + doneCounter + " 格，播种 " + secondaryCounter + " 格。" + lightPart + eatenPart);
+        MutableComponent farmMsg = waterPlacedCounter > 0
+            ? Component.translatable("message.biocomputer_maid_bridge.job.farm.done_with_water", waterPlacedCounter, doneCounter, secondaryCounter)
+            : Component.translatable("message.biocomputer_maid_bridge.job.farm.done_base", doneCounter, secondaryCounter);
+        if (unplantableLightCounter > 0) {
+            farmMsg.append(Component.translatable("message.biocomputer_maid_bridge.job.farm.unplantable_light_note", unplantableLightCounter));
+        }
+        Component eatenPart = formatSeedEatenSuffix();
+        if (eatenPart != null) {
+            farmMsg.append(Component.literal(" ")).append(eatenPart);
+        }
+        HiddenJobSupport.notifyPhone(level, station, order, farmMsg, false);
         return StepResult.DONE;
     }
 
@@ -873,21 +917,19 @@ public final class AreaUtilityJobs {
         }
     }
 
-    private String formatSeedEatenSuffix() {
-        if (seedEatenCounts.isEmpty()) return "";
-        StringBuilder sb = new StringBuilder();
+    @Nullable
+    private Component formatSeedEatenSuffix() {
+        if (seedEatenCounts.isEmpty()) return null;
+        List<Component> parts = new ArrayList<>();
         for (Map.Entry<Item, Integer> entry : seedEatenCounts.entrySet()) {
             int count = entry.getValue();
             if (count <= 0) continue;
-            if (!sb.isEmpty()) {
-                sb.append(" ");
-            }
-            sb.append(count)
-                .append("个")
-                .append(entry.getKey().getDescription().getString())
-                .append("被偷吃掉啦~");
+            parts.add(Component.translatable(
+                "message.biocomputer_maid_bridge.job.farm.seed_eaten_entry",
+                count, entry.getKey().getDescription()
+            ));
         }
-        return sb.toString();
+        return parts.isEmpty() ? null : StationMessages.joinComponents(parts, Component.literal(" "));
     }
 
     /**

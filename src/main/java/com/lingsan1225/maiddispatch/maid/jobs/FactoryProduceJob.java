@@ -9,12 +9,15 @@ import com.lingsan1225.maiddispatch.item.FactoryContractCardItem.PortBinding;
 import com.lingsan1225.maiddispatch.item.FactoryContractCardItem.PortItemEntry;
 import com.lingsan1225.maiddispatch.maid.MaidBridgeExtension;
 import com.lingsan1225.maiddispatch.maid.WirelessIORouter;
+import com.lingsan1225.maiddispatch.phone.StationMessages;
 import com.github.tartaricacid.touhoulittlemaid.entity.passive.EntityMaid;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.ListTag;
 import net.minecraft.nbt.StringTag;
 import net.minecraft.nbt.Tag;
+import net.minecraft.network.chat.Component;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.sounds.SoundEvents;
@@ -68,6 +71,24 @@ public final class FactoryProduceJob {
         }
     }
 
+    private static final class ByproductEntry {
+        final ItemStack sample;
+        @Nullable
+        final String legacyName;
+        int count;
+
+        ByproductEntry(ItemStack sample, @Nullable String legacyName, int count) {
+            this.sample = sample;
+            this.legacyName = legacyName;
+            this.count = count;
+        }
+
+        Component displayName() {
+            if (!sample.isEmpty()) return sample.getHoverName();
+            return Component.literal(legacyName == null ? "" : legacyName);
+        }
+    }
+
     private static final class ActiveLineOrder {
         final ItemStack targetOutput;
         final int targetCount;
@@ -75,7 +96,7 @@ public final class FactoryProduceJob {
         final int batches;
         final List<PendingFeedItem> feedQueue = new ArrayList<>();
         int collectedTarget = 0;
-        final Map<String, Integer> collectedByproducts = new LinkedHashMap<>();
+        final Map<String, ByproductEntry> collectedByproducts = new LinkedHashMap<>();
         int outputPollCursor = 0;
 
         ActiveLineOrder(ItemStack targetOutput, int targetCount, ContractSpec spec, int batches) {
@@ -92,8 +113,8 @@ public final class FactoryProduceJob {
     private int noProgressTicks = 0;
     private final List<ActiveLineOrder> lineOrders = new ArrayList<>();
     private int currentLineIdx = 0;
-    private final List<String> doneSummaries = new ArrayList<>();
-    private final List<String> skippedSummaries = new ArrayList<>();
+    private final List<Component> doneSummaries = new ArrayList<>();
+    private final List<Component> skippedSummaries = new ArrayList<>();
 
     public void reset() {
         initialized = false;
@@ -207,7 +228,10 @@ public final class FactoryProduceJob {
             );
             if (pulled.isEmpty()) {
                 // 仓库中该原料已经不够，标记跳过不再死等
-                skippedSummaries.add("[" + feed.portCode + "] 缺少原料 " + feed.template.getHoverName().getString() + " ×" + feed.remainingToFeed);
+                skippedSummaries.add(Component.translatable(
+                    "message.biocomputer_maid_bridge.job.factory.feed_missing",
+                    feed.portCode, feed.template.getHoverName(), feed.remainingToFeed
+                ));
                 feed.remainingToFeed = 0;
                 feedStateDirty = true;
                 continue;
@@ -235,8 +259,10 @@ public final class FactoryProduceJob {
         // 3. 看门狗递增（连续 5 分钟完全无投料且无任何收货才判超时）
         noProgressTicks++;
         if (noProgressTicks >= NO_PROGRESS_TIMEOUT_TICKS) {
-            skippedSummaries.add(cur.targetOutput.getHoverName().getString()
-                + " 等待产出超时（已收 " + cur.collectedTarget + "/" + cur.targetCount + "）");
+            skippedSummaries.add(Component.translatable(
+                "message.biocomputer_maid_bridge.job.factory.output_timeout",
+                cur.targetOutput.getHoverName(), cur.collectedTarget, cur.targetCount
+            ));
             currentLineIdx++;
             noProgressTicks = 0;
             persistFactoryLedger(stationLevel, maid, data, orderToken);
@@ -308,7 +334,14 @@ public final class FactoryProduceJob {
                     cur.collectedTarget += extracted.getCount();
                     needTarget = Math.max(0, cur.targetCount - cur.collectedTarget);
                 } else {
-                    cur.collectedByproducts.merge(extracted.getHoverName().getString(), extracted.getCount(), Integer::sum);
+                    String bpKey = byproductKey(extracted);
+                    int gained = extracted.getCount();
+                    ItemStack bpSample = extracted.copyWithCount(1);
+                    cur.collectedByproducts.compute(bpKey, (k, existing) -> {
+                        if (existing == null) return new ByproductEntry(bpSample, null, gained);
+                        existing.count += gained;
+                        return existing;
+                    });
                 }
                 CraftingBridgeService.deliverWorkshopProduct(stationLevel, station, maid, extracted);
             }
@@ -349,20 +382,20 @@ public final class FactoryProduceJob {
         root.putInt("CooldownTicks", cooldownTicks);
 
         ListTag doneTag = new ListTag();
-        for (String s : doneSummaries) {
-            if (s != null) {
-                doneTag.add(StringTag.valueOf(s));
+        for (Component c : doneSummaries) {
+            if (c != null) {
+                doneTag.add(StringTag.valueOf(Component.Serializer.toJson(c, reg)));
             }
         }
-        root.put("DoneSummaries", doneTag);
+        root.put("DoneSummaryJsons", doneTag);
 
         ListTag skippedTag = new ListTag();
-        for (String s : skippedSummaries) {
-            if (s != null) {
-                skippedTag.add(StringTag.valueOf(s));
+        for (Component c : skippedSummaries) {
+            if (c != null) {
+                skippedTag.add(StringTag.valueOf(Component.Serializer.toJson(c, reg)));
             }
         }
-        root.put("SkippedSummaries", skippedTag);
+        root.put("SkippedSummaryJsons", skippedTag);
 
         ListTag linesTag = new ListTag();
         for (ActiveLineOrder line : lineOrders) {
@@ -372,13 +405,19 @@ public final class FactoryProduceJob {
             row.putInt("Batches", line.batches);
             row.putInt("CollectedTarget", line.collectedTarget);
 
-            CompoundTag byproductsTag = new CompoundTag();
-            line.collectedByproducts.forEach((k, v) -> {
-                if (k != null && v != null && v > 0) {
-                    byproductsTag.putInt(k, v);
+            ListTag byproductsTag = new ListTag();
+            for (ByproductEntry bp : line.collectedByproducts.values()) {
+                if (bp == null || bp.count <= 0) continue;
+                CompoundTag bpRow = new CompoundTag();
+                if (!bp.sample.isEmpty()) {
+                    bpRow.put("Stack", bp.sample.copyWithCount(1).saveOptional(reg));
+                } else if (bp.legacyName != null) {
+                    bpRow.putString("LegacyName", bp.legacyName);
                 }
-            });
-            row.put("CollectedByproducts", byproductsTag);
+                bpRow.putInt("Count", bp.count);
+                byproductsTag.add(bpRow);
+            }
+            row.put("CollectedByproductStacks", byproductsTag);
 
             row.putInt("OutputPollCursor", line.outputPollCursor);
             row.put("Spec", FactoryContractCardItem.toRootTag(line.spec, reg));
@@ -456,12 +495,30 @@ public final class FactoryProduceJob {
             ActiveLineOrder line = new ActiveLineOrder(targetOutput.copyWithCount(1), targetCount, spec, batches);
             line.collectedTarget = Math.max(0, row.getInt("CollectedTarget"));
 
-            if (row.contains("CollectedByproducts", Tag.TAG_COMPOUND)) {
+            if (row.contains("CollectedByproductStacks", Tag.TAG_LIST)) {
+                ListTag bpList = row.getList("CollectedByproductStacks", Tag.TAG_COMPOUND);
+                for (int b = 0; b < bpList.size(); b++) {
+                    CompoundTag bpRow = bpList.getCompound(b);
+                    int cnt = bpRow.getInt("Count");
+                    if (cnt <= 0) continue;
+                    ItemStack sample = bpRow.contains("Stack", Tag.TAG_COMPOUND)
+                        ? ItemStack.parseOptional(reg, bpRow.getCompound("Stack"))
+                        : ItemStack.EMPTY;
+                    if (!sample.isEmpty()) {
+                        line.collectedByproducts.put(byproductKey(sample), new ByproductEntry(sample.copyWithCount(1), null, cnt));
+                    } else {
+                        String legacy = bpRow.getString("LegacyName");
+                        if (!legacy.isEmpty()) {
+                            line.collectedByproducts.put("legacy:" + legacy, new ByproductEntry(ItemStack.EMPTY, legacy, cnt));
+                        }
+                    }
+                }
+            } else if (row.contains("CollectedByproducts", Tag.TAG_COMPOUND)) {
                 CompoundTag byproductsTag = row.getCompound("CollectedByproducts");
                 for (String key : byproductsTag.getAllKeys()) {
                     int cnt = byproductsTag.getInt(key);
                     if (cnt > 0) {
-                        line.collectedByproducts.put(key, cnt);
+                        line.collectedByproducts.put("legacy:" + key, new ByproductEntry(ItemStack.EMPTY, key, cnt));
                     }
                 }
             }
@@ -489,19 +546,29 @@ public final class FactoryProduceJob {
             restoredLines.add(line);
         }
 
-        List<String> restoredDone = new ArrayList<>();
-        if (root.contains("DoneSummaries", Tag.TAG_LIST)) {
+        List<Component> restoredDone = new ArrayList<>();
+        if (root.contains("DoneSummaryJsons", Tag.TAG_LIST)) {
+            ListTag doneTag = root.getList("DoneSummaryJsons", Tag.TAG_STRING);
+            for (int i = 0; i < doneTag.size(); i++) {
+                restoredDone.add(parseLedgerComponent(doneTag.getString(i), reg));
+            }
+        } else if (root.contains("DoneSummaries", Tag.TAG_LIST)) {
             ListTag doneTag = root.getList("DoneSummaries", Tag.TAG_STRING);
             for (int i = 0; i < doneTag.size(); i++) {
-                restoredDone.add(doneTag.getString(i));
+                restoredDone.add(Component.literal(doneTag.getString(i)));
             }
         }
 
-        List<String> restoredSkipped = new ArrayList<>();
-        if (root.contains("SkippedSummaries", Tag.TAG_LIST)) {
+        List<Component> restoredSkipped = new ArrayList<>();
+        if (root.contains("SkippedSummaryJsons", Tag.TAG_LIST)) {
+            ListTag skippedTag = root.getList("SkippedSummaryJsons", Tag.TAG_STRING);
+            for (int i = 0; i < skippedTag.size(); i++) {
+                restoredSkipped.add(parseLedgerComponent(skippedTag.getString(i), reg));
+            }
+        } else if (root.contains("SkippedSummaries", Tag.TAG_LIST)) {
             ListTag skippedTag = root.getList("SkippedSummaries", Tag.TAG_STRING);
             for (int i = 0; i < skippedTag.size(); i++) {
-                restoredSkipped.add(skippedTag.getString(i));
+                restoredSkipped.add(Component.literal(skippedTag.getString(i)));
             }
         }
 
@@ -554,7 +621,11 @@ public final class FactoryProduceJob {
         }
 
         if (requestedStacks.isEmpty()) {
-            HiddenJobSupport.notifyPhone(level, station, order, "请先在手机「物品槽」或「补给单」设定要通过工厂制造的产物与数量！", true);
+            HiddenJobSupport.notifyPhone(
+                level, station, order,
+                Component.translatable("message.biocomputer_maid_bridge.job.factory.need_item"),
+                true
+            );
             return false;
         }
 
@@ -575,7 +646,9 @@ public final class FactoryProduceJob {
                 if (a1.producedNow() || a1.orderedAsync()) {
                     doneSummaries.add(a1.detail());
                 } else {
-                    skippedSummaries.add("未找到产出「" + wanted.getHoverName().getString() + "」的工厂标记卡");
+                    skippedSummaries.add(Component.translatable(
+                        "message.biocomputer_maid_bridge.job.factory.no_card", wanted.getHoverName()
+                    ));
                 }
                 continue;
             }
@@ -584,7 +657,7 @@ public final class FactoryProduceJob {
             int batches = Math.max(1, (targetCount + perBatch - 1) / perBatch);
 
             // 按完整组件语义预检消耗性原料库存（可复用件检查目标箱+仓库合计 ≥ count 即可）
-            List<String> missingNotes = new ArrayList<>();
+            List<Component> missingNotes = new ArrayList<>();
             List<ItemStack> neededTemplates = new ArrayList<>();
             List<Integer> neededQtys = new ArrayList<>();
             for (PortBinding inPort : matched.inputPorts()) {
@@ -600,7 +673,10 @@ public final class FactoryProduceJob {
                         int needMore = Math.max(0, e.count() - inPortHave);
                         int avail = getAvailableUnreserved(stationLevel, station, maid, order.ioTag(), tmpl, reservedTemplates, reservedCounts);
                         if (needMore > avail) {
-                            missingNotes.add(tmpl.getHoverName().getString() + "(可复用) ×" + needMore);
+                            missingNotes.add(Component.translatable(
+                                "message.biocomputer_maid_bridge.job.factory.missing_reusable",
+                                tmpl.getHoverName(), needMore
+                            ));
                         }
                     } else {
                         mergeStackCount(neededTemplates, neededQtys, tmpl, e.count() * batches);
@@ -612,11 +688,17 @@ public final class FactoryProduceJob {
                 int reqQty = neededQtys.get(r);
                 int have = getAvailableUnreserved(stationLevel, station, maid, order.ioTag(), tmpl, reservedTemplates, reservedCounts);
                 if (have < reqQty) {
-                    missingNotes.add(tmpl.getHoverName().getString() + " 缺 " + (reqQty - have));
+                    missingNotes.add(Component.translatable(
+                        "message.biocomputer_maid_bridge.job.factory.missing_qty",
+                        tmpl.getHoverName(), (reqQty - have)
+                    ));
                 }
             }
             if (!missingNotes.isEmpty()) {
-                skippedSummaries.add("「" + wanted.getHoverName().getString() + "」原料不足：" + String.join("、", missingNotes));
+                skippedSummaries.add(Component.translatable(
+                    "message.biocomputer_maid_bridge.job.factory.insufficient_inputs",
+                    wanted.getHoverName(), StationMessages.joinList(missingNotes)
+                ));
                 continue;
             }
 
@@ -640,19 +722,32 @@ public final class FactoryProduceJob {
                 reportAllDone(level, station, order, !skippedSummaries.isEmpty());
                 return true;
             }
-            HiddenJobSupport.notifyPhone(level, station, order,
-                "工厂制造无法启动：" + String.join("；", skippedSummaries), true);
+            HiddenJobSupport.notifyPhone(
+                level, station, order,
+                Component.translatable(
+                    "message.biocomputer_maid_bridge.job.factory.start_failed",
+                    StationMessages.joinComponents(skippedSummaries, semicolonSep())
+                ),
+                true
+            );
             return false;
         }
 
-        StringBuilder startMsg = new StringBuilder("已启动工厂制造（共 " + lineOrders.size() + " 条产线单）：");
-        for (int i = 0; i < lineOrders.size(); i++) {
-            ActiveLineOrder l = lineOrders.get(i);
-            if (i > 0) startMsg.append("、");
-            startMsg.append(l.targetOutput.getHoverName().getString()).append(" ×").append(l.targetCount)
-                .append("（").append(l.batches).append("批）");
+        List<Component> lineDescs = new ArrayList<>(lineOrders.size());
+        for (ActiveLineOrder l : lineOrders) {
+            lineDescs.add(Component.translatable(
+                "message.biocomputer_maid_bridge.job.factory.line_entry",
+                l.targetOutput.getHoverName(), l.targetCount, l.batches
+            ));
         }
-        HiddenJobSupport.notifyPhone(level, station, order, startMsg.toString());
+        HiddenJobSupport.notifyPhone(
+            level, station, order,
+            Component.translatable(
+                "message.biocomputer_maid_bridge.job.factory.started",
+                lineOrders.size(), StationMessages.joinList(lineDescs)
+            ),
+            false
+        );
         return true;
     }
 
@@ -688,26 +783,64 @@ public final class FactoryProduceJob {
     }
 
     private void finishCurrentLine(ActiveLineOrder cur) {
-        StringBuilder sb = new StringBuilder();
-        sb.append(cur.targetOutput.getHoverName().getString()).append(" ×").append(cur.collectedTarget);
         if (!cur.collectedByproducts.isEmpty()) {
-            List<String> bys = new ArrayList<>();
-            cur.collectedByproducts.forEach((k, v) -> bys.add(k + "×" + v));
-            sb.append("（附收：").append(String.join("、", bys)).append("）");
+            List<Component> bys = new ArrayList<>();
+            for (ByproductEntry bp : cur.collectedByproducts.values()) {
+                if (bp.count > 0) {
+                    bys.add(Component.translatable("message.biocomputer_maid_bridge.job.item_count", bp.displayName(), bp.count));
+                }
+            }
+            if (!bys.isEmpty()) {
+                doneSummaries.add(Component.translatable(
+                    "message.biocomputer_maid_bridge.job.factory.done_line_byproducts",
+                    cur.targetOutput.getHoverName(), cur.collectedTarget, StationMessages.joinList(bys)
+                ));
+                return;
+            }
         }
-        doneSummaries.add(sb.toString());
+        doneSummaries.add(Component.translatable(
+            "message.biocomputer_maid_bridge.job.item_count",
+            cur.targetOutput.getHoverName(), cur.collectedTarget
+        ));
     }
 
     private void reportAllDone(ServerLevel level, MaidRestStationBlockEntity station, StationTaskOrder order, boolean warn) {
-        StringBuilder sb = new StringBuilder();
-        if (!doneSummaries.isEmpty()) {
-            sb.append("工厂制造完成并已入库：").append(String.join("；", doneSummaries));
+        Component msg;
+        if (!doneSummaries.isEmpty() && !skippedSummaries.isEmpty()) {
+            msg = Component.translatable(
+                "message.biocomputer_maid_bridge.job.factory.report_done_and_tips",
+                StationMessages.joinComponents(doneSummaries, semicolonSep()),
+                StationMessages.joinComponents(skippedSummaries, semicolonSep())
+            );
+        } else if (!doneSummaries.isEmpty()) {
+            msg = Component.translatable(
+                "message.biocomputer_maid_bridge.job.factory.report_done",
+                StationMessages.joinComponents(doneSummaries, semicolonSep())
+            );
+        } else {
+            msg = Component.translatable(
+                "message.biocomputer_maid_bridge.job.factory.report_tips",
+                StationMessages.joinComponents(skippedSummaries, semicolonSep())
+            );
         }
-        if (!skippedSummaries.isEmpty()) {
-            if (!sb.isEmpty()) sb.append("；");
-            sb.append("提示：").append(String.join("；", skippedSummaries));
-        }
-        HiddenJobSupport.notifyPhone(level, station, order, sb.toString(), warn || !skippedSummaries.isEmpty());
+        HiddenJobSupport.notifyPhone(level, station, order, msg, warn || !skippedSummaries.isEmpty());
+    }
+
+    private static Component semicolonSep() {
+        return Component.translatable("message.biocomputer_maid_bridge.job.semicolon_sep");
+    }
+
+    private static String byproductKey(ItemStack stack) {
+        return BuiltInRegistries.ITEM.getKey(stack.getItem()) + "|" + stack.getComponentsPatch();
+    }
+
+    private static Component parseLedgerComponent(String json, net.minecraft.core.HolderLookup.Provider reg) {
+        if (json == null || json.isBlank()) return Component.empty();
+        try {
+            Component parsed = Component.Serializer.fromJson(json, reg);
+            if (parsed != null) return parsed;
+        } catch (Exception ignored) {}
+        return Component.literal(json);
     }
 
     private static boolean hasPendingFeed(ActiveLineOrder cur) {

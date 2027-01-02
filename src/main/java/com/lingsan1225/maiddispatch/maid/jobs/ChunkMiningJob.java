@@ -13,6 +13,7 @@ import com.mojang.logging.LogUtils;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.network.chat.Component;
 import net.minecraft.resources.ResourceKey;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.MinecraftServer;
@@ -443,9 +444,9 @@ public final class ChunkMiningJob {
     private MaidTerminalData activeTerminalData = null;
     private String activeProgressKey = "";
     @Nullable
-    private String pendingFailureMessage = null;
+    private Component pendingFailureMessage = null;
     @Nullable
-    private String pendingShortageItem = null;
+    private Component pendingShortageItem = null;
     private boolean noTorchNotified = false;
     @Nullable
     private BlockPos currentSpiralFeet = null;
@@ -611,8 +612,11 @@ public final class ChunkMiningJob {
                 range = computeRange(order.boxMin(), order.boxMax(), order.targetPos());
             }
             if (!range.withinLimit()) {
-                HiddenJobSupport.notifyPhone(level, station, order,
-                    "区块挖矿选区跨越 " + range.spanX() + "×" + range.spanZ() + " 区块，单次最多支持 2×2（4 个）区块！", true);
+                HiddenJobSupport.notifyPhone(
+                    level, station, order,
+                    Component.translatable("message.biocomputer_maid_bridge.job.mining.chunk_limit", range.spanX(), range.spanZ()),
+                    true
+                );
                 return StepResult.FAILED;
             }
             chunkQueue.clear();
@@ -638,10 +642,14 @@ public final class ChunkMiningJob {
 
         if (currentChunkIdx >= chunkQueue.size()) {
             PENDING_ORE_SCANS.remove(maid.getUUID());
-            HiddenJobSupport.notifyPhone(level, station, order,
-                "区块挖矿完工！共完成 " + chunksFinished + " 个区块，掘进 " + blocksMined
-                    + " 格，采矿 " + oresMined + " 格，插火把 " + torchesPlaced + " 根，封堵流体 " + fluidsSealed + " 处。",
-                false);
+            HiddenJobSupport.notifyPhone(
+                level, station, order,
+                Component.translatable(
+                    "message.biocomputer_maid_bridge.job.mining.done",
+                    chunksFinished, blocksMined, oresMined, torchesPlaced, fluidsSealed
+                ),
+                false
+            );
             return StepResult.DONE;
         }
 
@@ -898,8 +906,11 @@ public final class ChunkMiningJob {
         if (standPos == null) {
             LOGGER.warn("[MaidBridge] ChunkMining entry has no safe dry stand pos: entry=({}) chunk=({},{})",
                 entry.toShortString(), chunk.x, chunk.z);
-            HiddenJobSupport.notifyPhone(level, station, order,
-                "目标区块入口 (" + entry.toShortString() + ") 位于水域、树冠或全实心山体内无法安全落脚，请换一片干地选区重试！", true);
+            HiddenJobSupport.notifyPhone(
+                level, station, order,
+                Component.translatable("message.biocomputer_maid_bridge.job.mining.entry_unsafe", entry.toShortString()),
+                true
+            );
             return StepResult.FAILED;
         }
 
@@ -965,8 +976,8 @@ public final class ChunkMiningJob {
                 return StepResult.CONTINUE;
             }
             if (prevCheck == FloorCheck.NO_FILLER) {
-                pendingShortageItem = "垫脚石";
-                return beginClimbOutAndFail(maid, "楼梯返程路基缺损且缺少垫脚石，女仆已安全停止掘进并准备返回！");
+                pendingShortageItem = fillerShortageComponent();
+                return beginClimbOutAndFail(maid, Component.translatable("message.biocomputer_maid_bridge.job.mining.stair_floor_no_filler"));
             }
         }
         FloorCheck curFloor = ensureSolidFloor(level, maid, station, order, nav, feet.below());
@@ -975,8 +986,8 @@ public final class ChunkMiningJob {
             return StepResult.CONTINUE;
         }
         if (curFloor == FloorCheck.NO_FILLER) {
-            pendingShortageItem = "垫脚石";
-            return beginClimbOutAndFail(maid, "前方遇悬崖/溶洞且缺少垫脚石搭桥，女仆已沿楼梯安全返回地面！");
+            pendingShortageItem = fillerShortageComponent();
+            return beginClimbOutAndFail(maid, Component.translatable("message.biocomputer_maid_bridge.job.mining.cliff_no_filler"));
         }
 
         StepResult mineRes = drainCarveQueue(level, maid, station, order, nav, false);
@@ -989,7 +1000,7 @@ public final class ChunkMiningJob {
         if (requeueIfClearanceBlocked(level, feet, topClear)) {
             sandRefillRetries++;
             if (sandRefillRetries > MAX_SAND_REFILL_RETRIES) {
-                return beginClimbOutAndFail(maid, "楼梯上方持续塌方落沙无法清空，女仆已安全返回地面！");
+                return beginClimbOutAndFail(maid, Component.translatable("message.biocomputer_maid_bridge.job.mining.falling_sand_blocked"));
             }
             cooldownTicks = 3;
             return StepResult.CONTINUE;
@@ -1027,8 +1038,12 @@ public final class ChunkMiningJob {
                 return StepResult.CONTINUE;
             }
             if (selectRes == OreSelectResult.TOOL_MISSING) {
-                return beginClimbOutAndFail(maid,
-                    pendingFailureMessage != null ? pendingFailureMessage : "区块挖矿缺少可用镐子且无法自动合成，已安全返航！");
+                return beginClimbOutAndFail(
+                    maid,
+                    pendingFailureMessage != null
+                        ? pendingFailureMessage
+                        : Component.translatable("message.biocomputer_maid_bridge.job.mining.missing_pickaxe_default")
+                );
             }
         }
         return advanceSpiralOrNextChunk(level, maid, station, order, chunk);
@@ -1079,8 +1094,12 @@ public final class ChunkMiningJob {
             return StepResult.CONTINUE;
         }
         if (selectRes == OreSelectResult.TOOL_MISSING) {
-            return beginClimbOutAndFail(maid,
-                pendingFailureMessage != null ? pendingFailureMessage : "区块挖矿缺少可用镐子且无法自动合成，已安全返航！");
+            return beginClimbOutAndFail(
+                maid,
+                pendingFailureMessage != null
+                    ? pendingFailureMessage
+                    : Component.translatable("message.biocomputer_maid_bridge.job.mining.missing_pickaxe_default")
+            );
         }
         return advanceSpiralOrNextChunk(level, maid, station, order, chunk);
     }
@@ -1140,7 +1159,9 @@ public final class ChunkMiningJob {
                     ores.remove(best);
                     continue;
                 }
-                pendingShortageItem = prep.missingKind() != null ? prep.missingKind().displayName() : "镐子";
+                pendingShortageItem = HiddenJobSupport.ToolKind.displayComponentOrDefault(
+                    prep.missingKind(), HiddenJobSupport.ToolKind.PICKAXE
+                );
                 pendingFailureMessage = buildToolProblemMessage(prep, bestState);
                 return OreSelectResult.TOOL_MISSING;
             }
@@ -1551,7 +1572,9 @@ public final class ChunkMiningJob {
                 pendingVein.clear();
                 return beginReturnToSpiral(false, false);
             }
-            pendingShortageItem = prep.missingKind() != null ? prep.missingKind().displayName() : "镐子";
+            pendingShortageItem = HiddenJobSupport.ToolKind.displayComponentOrDefault(
+                prep.missingKind(), HiddenJobSupport.ToolKind.PICKAXE
+            );
             pendingFailureMessage = buildToolProblemMessage(prep, triggerState);
             return beginReturnToSpiral(false, true);
         }
@@ -1590,7 +1613,9 @@ public final class ChunkMiningJob {
                     removeOreFromIndex(orePos);
                     continue;
                 }
-                pendingShortageItem = eachPrep.missingKind() != null ? eachPrep.missingKind().displayName() : "镐子";
+                pendingShortageItem = HiddenJobSupport.ToolKind.displayComponentOrDefault(
+                    eachPrep.missingKind(), HiddenJobSupport.ToolKind.PICKAXE
+                );
                 pendingFailureMessage = buildToolProblemMessage(eachPrep, st);
                 toolExhausted = true;
                 break;
@@ -1664,8 +1689,8 @@ public final class ChunkMiningJob {
                 return StepResult.CONTINUE;
             }
             if (fc == FloorCheck.NO_FILLER) {
-                pendingShortageItem = "垫脚石";
-                return beginClimbOutAndFail(maid, "支道返程路基坍塌且缺少垫脚石，女仆已暂停采矿并准备撤回！");
+                pendingShortageItem = fillerShortageComponent();
+                return beginClimbOutAndFail(maid, Component.translatable("message.biocomputer_maid_bridge.job.mining.branch_floor_no_filler"));
             }
             if (!moveToTunnelSpot(level, maid, nav, wp, 2.4)) {
                 return StepResult.CONTINUE;
@@ -1689,7 +1714,9 @@ public final class ChunkMiningJob {
         lastFluidSealPos = null;
 
         if (failAfterBranchReturn) {
-            String msg = pendingFailureMessage != null ? pendingFailureMessage : "区块采矿遇到障碍，已安全返回地面。";
+            Component msg = pendingFailureMessage != null
+                ? pendingFailureMessage
+                : Component.translatable("message.biocomputer_maid_bridge.job.mining.obstacle_retreat");
             failAfterBranchReturn = false;
             pendingFailureMessage = null;
             return beginClimbOutAndFail(maid, msg);
@@ -1706,8 +1733,12 @@ public final class ChunkMiningJob {
             return StepResult.CONTINUE;
         }
         if (selectRes == OreSelectResult.TOOL_MISSING) {
-            return beginClimbOutAndFail(maid,
-                pendingFailureMessage != null ? pendingFailureMessage : "区块挖矿缺少可用镐子且无法自动合成，已安全返航！");
+            return beginClimbOutAndFail(
+                maid,
+                pendingFailureMessage != null
+                    ? pendingFailureMessage
+                    : Component.translatable("message.biocomputer_maid_bridge.job.mining.missing_pickaxe_default")
+            );
         }
         return advanceSpiralOrNextChunk(level, maid, station, order, chunk);
     }
@@ -1789,7 +1820,7 @@ public final class ChunkMiningJob {
                     if (insideBranch) {
                         return StepResult.FAILED;
                     }
-                    return beginClimbOutAndFail(maid, "矿道前方存在持续回流的水/岩浆源无法封干，女仆已沿楼梯安全返回地面！");
+                    return beginClimbOutAndFail(maid, Component.translatable("message.biocomputer_maid_bridge.job.mining.fluid_reflow_unsealable"));
                 }
                 if (placeFillerBlock(level, maid, station, order, pos)) {
                     fluidsSealed++;
@@ -1799,8 +1830,8 @@ public final class ChunkMiningJob {
                 if (insideBranch) {
                     return StepResult.FAILED;
                 }
-                pendingShortageItem = "垫脚石";
-                return beginClimbOutAndFail(maid, "矿道前方遇水/岩浆且缺少垫脚石封堵，女仆已沿楼梯安全返回地面！");
+                pendingShortageItem = fillerShortageComponent();
+                return beginClimbOutAndFail(maid, Component.translatable("message.biocomputer_maid_bridge.job.mining.fluid_no_filler"));
             }
 
             if (st.isAir() || st.getDestroySpeed(level, pos) < 0.0F) {
@@ -1825,7 +1856,7 @@ public final class ChunkMiningJob {
                     if (insideBranch) {
                         return StepResult.FAILED;
                     }
-                    return beginClimbOutAndFail(maid, "女仆站在待挖方块正上方且周围无安全让位落脚点，已安全中止本次采矿！");
+                    return beginClimbOutAndFail(maid, Component.translatable("message.biocomputer_maid_bridge.job.mining.no_step_aside_spot"));
                 }
                 cooldownTicks = 3;
                 return StepResult.CONTINUE;
@@ -1843,8 +1874,8 @@ public final class ChunkMiningJob {
                     return StepResult.FAILED;
                 }
                 if (hasAdjacentLava(level, pos)) {
-                    pendingShortageItem = "垫脚石";
-                    return beginClimbOutAndFail(maid, "矿道紧邻岩浆且缺少垫脚石封堵，女仆已沿楼梯安全返回地面！");
+                    pendingShortageItem = fillerShortageComponent();
+                    return beginClimbOutAndFail(maid, Component.translatable("message.biocomputer_maid_bridge.job.mining.lava_no_filler"));
                 }
             }
 
@@ -1870,7 +1901,9 @@ public final class ChunkMiningJob {
                         return StepResult.CONTINUE;
                     }
                 }
-                pendingShortageItem = prep.missingKind() != null ? prep.missingKind().displayName() : "镐子";
+                pendingShortageItem = HiddenJobSupport.ToolKind.displayComponentOrDefault(
+                    prep.missingKind(), HiddenJobSupport.ToolKind.PICKAXE
+                );
                 pendingFailureMessage = buildToolProblemMessage(prep, st);
                 if (insideBranch) {
                     return StepResult.FAILED;
@@ -2083,7 +2116,7 @@ public final class ChunkMiningJob {
         return StepResult.NEED_TEMP_DEPOSIT;
     }
 
-    private StepResult beginClimbOutAndFail(EntityMaid maid, String message) {
+    private StepResult beginClimbOutAndFail(EntityMaid maid, Component message) {
         this.pendingFailureMessage = message;
         this.steppingOntoExitSurface = false;
         if (spiralTrail.size() >= 3 && (startY - maid.getBlockY()) >= 2) {
@@ -2175,11 +2208,13 @@ public final class ChunkMiningJob {
             case CHUNK_DONE -> finishCurrentChunkAndAdvance(level, maid, order);
             case AND_FAIL -> {
                 PENDING_ORE_SCANS.remove(maid.getUUID());
-                String msg = pendingFailureMessage != null ? pendingFailureMessage : "区块采矿因工具或垫脚石不足暂停。";
-                String shortage = pendingShortageItem;
+                Component msg = pendingFailureMessage != null
+                    ? pendingFailureMessage
+                    : Component.translatable("message.biocomputer_maid_bridge.job.mining.paused_default");
+                Component shortage = pendingShortageItem;
                 pendingFailureMessage = null;
                 pendingShortageItem = null;
-                if (shortage != null && !shortage.isBlank()) {
+                if (shortage != null) {
                     HiddenJobSupport.triggerShortageAbort(level, station, maid, order, shortage, msg);
                 } else {
                     HiddenJobSupport.notifyPhone(level, station, order, msg, true);
@@ -2221,8 +2256,8 @@ public final class ChunkMiningJob {
             return StepResult.CONTINUE;
         }
         if (fc == FloorCheck.NO_FILLER) {
-            pendingShortageItem = "垫脚石";
-            return beginClimbOutAndFail(maid, "重返矿道途中发现楼梯路基坍塌且缺少垫脚石，已安全中止！");
+            pendingShortageItem = fillerShortageComponent();
+            return beginClimbOutAndFail(maid, Component.translatable("message.biocomputer_maid_bridge.job.mining.descend_floor_no_filler"));
         }
         if (!moveToTunnelSpot(level, maid, nav, waypoint, 2.6)) {
             return StepResult.CONTINUE;
@@ -2557,7 +2592,11 @@ public final class ChunkMiningJob {
     ) {
         if (!noTorchNotified) {
             noTorchNotified = true;
-            HiddenJobSupport.notifyPhone(level, station, order, "无火把。女仆无法照亮矿坑", false);
+            HiddenJobSupport.notifyPhone(
+                level, station, order,
+                Component.translatable("message.biocomputer_maid_bridge.job.mining.no_torch"),
+                false
+            );
             maid.getChatBubbleManager().addChatBubble(
                 com.github.tartaricacid.touhoulittlemaid.entity.chatbubble.implement.TextChatBubbleData.type2(
                     net.minecraft.network.chat.Component.translatable("bubble.biocomputer_maid_bridge.mining_no_torch")
@@ -3091,6 +3130,10 @@ public final class ChunkMiningJob {
         return dy >= 0 && dy <= topClear;
     }
 
+    private static Component fillerShortageComponent() {
+        return Component.translatable("message.biocomputer_maid_bridge.job.shortage.filler_block");
+    }
+
     /** 挖掘等级不足跳过矿石/方块时的非致命温和提示（按矿种/方块键去重防刷屏）。 */
     private void notifyLowTierBlockSkipped(
         ServerLevel level,
@@ -3103,24 +3146,26 @@ public final class ChunkMiningJob {
         String blockKey = isOreBlock(state)
             ? "ore:" + canonicalOreGroup(state)
             : "block:" + BuiltInRegistries.BLOCK.getKey(state.getBlock());
-        String toolName = kind != null ? kind.displayName() : "镐子";
-        String blockName = state.getBlock().getName().getString();
+        Component toolComp = HiddenJobSupport.ToolKind.displayComponentOrDefault(kind, HiddenJobSupport.ToolKind.PICKAXE);
+        String toolLog = kind != null ? kind.logName() : HiddenJobSupport.ToolKind.PICKAXE.logName();
         LOGGER.info("[MaidBridge] ChunkMining skip low-tier block={} at ({}) (need higher {}) | {}",
-            blockName, pos.toShortString(), toolName, describeState());
+            BuiltInRegistries.BLOCK.getKey(state.getBlock()), pos.toShortString(), toolLog, describeState());
         if (notifiedLowTierBlocks.add(blockKey)) {
             HiddenJobSupport.notifyPhone(
                 level, station, order,
-                "当前" + toolName + "挖掘等级不足，挖不动「" + blockName + "」，已跳过并继续后续矿道。",
+                Component.translatable("message.biocomputer_maid_bridge.job.mining.low_tier_skipped", toolComp, state.getBlock().getName()),
                 false
             );
         }
     }
 
-    private static String buildToolProblemMessage(HiddenJobSupport.ToolPrepResult prep, BlockState state) {
-        String toolName = prep.missingKind() != null ? prep.missingKind().displayName() : "镐子";
-        String blockName = state.getBlock().getName().getString();
+    private static Component buildToolProblemMessage(HiddenJobSupport.ToolPrepResult prep, BlockState state) {
+        Component toolComp = HiddenJobSupport.ToolKind.displayComponentOrDefault(
+            prep.missingKind(), HiddenJobSupport.ToolKind.PICKAXE
+        );
+        Component blockComp = state.getBlock().getName();
         return prep.insufficientTier()
-            ? "区块挖矿女仆在必经阶梯断面遇到「" + blockName + "」，需要更高级别的" + toolName + "且工作区无法自动合成，已安全返航！"
-            : "区块挖矿女仆遇到「" + blockName + "」，但背包与工作区均缺少可用" + toolName + "且无法自动合成，已安全返航！";
+            ? Component.translatable("message.biocomputer_maid_bridge.job.mining.stair_low_tier_tool", blockComp, toolComp)
+            : Component.translatable("message.biocomputer_maid_bridge.job.mining.missing_tool", blockComp, toolComp);
     }
 }

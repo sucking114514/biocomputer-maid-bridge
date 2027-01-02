@@ -5,11 +5,13 @@ import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.ListTag;
 import net.minecraft.nbt.Tag;
+import net.minecraft.network.chat.Component;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.saveddata.SavedData;
+import org.jetbrains.annotations.Nullable;
 
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -28,6 +30,43 @@ public class SupplyKitData extends SavedData {
     public static final int MAX_KITS_PER_PLAYER = 24;
     public static final int MAX_ITEMS_PER_KIT = 16;
     public static final int MAX_KIT_NAME_LENGTH = 32;
+    public static final String DEFAULT_KIT_ID_EXPLORE = "default_explore";
+    public static final String DEFAULT_KIT_ID_CREATE = "default_create";
+    /** 默认补给套组名称 ASCII 规范 token（展示层按客户端语言翻译） */
+    public static final String DEFAULT_KIT_TOKEN_EXPLORE = "@default_explore";
+    public static final String DEFAULT_KIT_TOKEN_CREATE = "@default_create";
+
+    @Nullable
+    public static String defaultTokenForId(@Nullable String id) {
+        if (DEFAULT_KIT_ID_EXPLORE.equals(id)) return DEFAULT_KIT_TOKEN_EXPLORE;
+        if (DEFAULT_KIT_ID_CREATE.equals(id)) return DEFAULT_KIT_TOKEN_CREATE;
+        return null;
+    }
+
+    public static boolean usesDefaultToken(@Nullable SupplyKit kit) {
+        if (kit == null) return false;
+        String raw = kit.name() == null ? "" : kit.name().trim();
+        if (DEFAULT_KIT_TOKEN_EXPLORE.equals(raw) || DEFAULT_KIT_TOKEN_CREATE.equals(raw)) {
+            return true;
+        }
+        return raw.isEmpty() && defaultTokenForId(kit.id()) != null;
+    }
+
+    public static Component displayNameComponent(@Nullable SupplyKit kit) {
+        if (kit == null) return Component.empty();
+        String raw = kit.name() == null ? "" : kit.name().trim();
+        if (DEFAULT_KIT_TOKEN_EXPLORE.equals(raw) || (raw.isEmpty() && DEFAULT_KIT_ID_EXPLORE.equals(kit.id()))) {
+            return Component.translatable("gui.biocomputer_maid_bridge.phone.default_kit.explore");
+        }
+        if (DEFAULT_KIT_TOKEN_CREATE.equals(raw) || (raw.isEmpty() && DEFAULT_KIT_ID_CREATE.equals(kit.id()))) {
+            return Component.translatable("gui.biocomputer_maid_bridge.phone.default_kit.create");
+        }
+        return Component.literal(raw);
+    }
+
+    public static String displayNameString(@Nullable SupplyKit kit) {
+        return displayNameComponent(kit).getString();
+    }
 
     public record KitItemEntry(CompoundTag stackTag, int count) {
         public CompoundTag toTag() {
@@ -188,7 +227,7 @@ public class SupplyKitData extends SavedData {
         addIfPresent(registries, explore, "minecraft:torch", 32);
         addIfPresent(registries, explore, "minecraft:cobblestone", 64);
         addIfPresent(registries, explore, "minecraft:oak_log", 16);
-        defaults.put("default_explore", new SupplyKit("default_explore", "探险消耗品套组", explore));
+        defaults.put(DEFAULT_KIT_ID_EXPLORE, new SupplyKit(DEFAULT_KIT_ID_EXPLORE, DEFAULT_KIT_TOKEN_EXPLORE, explore));
 
         List<KitItemEntry> createKit = new ArrayList<>();
         addIfPresent(registries, createKit, "create:shaft", 32);
@@ -197,7 +236,7 @@ public class SupplyKitData extends SavedData {
         addIfPresent(registries, createKit, "create:andesite_casing", 16);
         addIfPresent(registries, createKit, "create:wrench", 1);
         if (!createKit.isEmpty()) {
-            defaults.put("default_create", new SupplyKit("default_create", "机械动力基础套组", createKit));
+            defaults.put(DEFAULT_KIT_ID_CREATE, new SupplyKit(DEFAULT_KIT_ID_CREATE, DEFAULT_KIT_TOKEN_CREATE, createKit));
         }
         return defaults;
     }

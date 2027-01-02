@@ -4,6 +4,7 @@ import com.lingsan1225.maiddispatch.BiocomputerMaidBridge;
 import com.lingsan1225.maiddispatch.block.MaidRestStationBlockEntity;
 import com.lingsan1225.maiddispatch.item.FactoryContractCardItem;
 import com.lingsan1225.maiddispatch.maid.WirelessIORouter;
+import com.lingsan1225.maiddispatch.phone.StationNames;
 import com.lingsan1225.maiddispatch.workspace.WorkspaceBox;
 import com.simibubi.create.content.logistics.BigItemStack;
 import com.simibubi.create.content.logistics.factoryBoard.FactoryPanelBehaviour;
@@ -16,6 +17,7 @@ import com.simibubi.create.content.logistics.stockTicker.PackageOrderWithCrafts;
 import com.simibubi.create.content.logistics.stockTicker.StockCheckingBlockEntity;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
+import net.minecraft.network.chat.Component;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.ChunkPos;
@@ -50,7 +52,7 @@ public final class CreateFactoryBridge {
         REQUEST_REJECTED
     }
 
-    public record OrderResult(OrderStatus status, String detail) {
+    public record OrderResult(OrderStatus status, Component detail) {
         public boolean ordered() {
             return status == OrderStatus.ORDERED_FROM_STOCK || status == OrderStatus.ORDERED_FROM_FACTORY;
         }
@@ -196,16 +198,22 @@ public final class CreateFactoryBridge {
         int neededCount
     ) {
         if (wanted.isEmpty() || neededCount <= 0) {
-            return new OrderResult(OrderStatus.NO_RECIPE_OR_STOCK, "无效请求");
+            return new OrderResult(OrderStatus.NO_RECIPE_OR_STOCK,
+                Component.translatable("message.biocomputer_maid_bridge.job.craft.invalid_request"));
         }
         Set<UUID> networks = discoverStationNetworks(stationLevel, station);
         if (networks.isEmpty()) {
-            return new OrderResult(OrderStatus.NO_NETWORK, "未发现关联的机械动力库存网");
+            return new OrderResult(OrderStatus.NO_NETWORK,
+                Component.translatable("message.biocomputer_maid_bridge.job.craft.no_create_network"));
         }
 
-        String defaultAddress = station.getFactoryFrogAddress().isBlank()
+        boolean usingStationName = station.getFactoryFrogAddress().isBlank();
+        String defaultAddress = usingStationName
             ? station.getStationName()
             : station.getFactoryFrogAddress();
+        Component defaultAddressDisplay = usingStationName
+            ? StationNames.displayComponent(station.getStationName())
+            : Component.literal(defaultAddress);
 
         for (UUID netId : networks) {
             try {
@@ -224,7 +232,8 @@ public final class CreateFactoryBridge {
                     );
                     if (ok) {
                         return new OrderResult(OrderStatus.ORDERED_FROM_STOCK,
-                            "已从机械动力库存网调拨 " + wanted.getHoverName().getString() + " ×" + neededCount + " → " + defaultAddress);
+                            Component.translatable("message.biocomputer_maid_bridge.job.craft.create_stock_ordered",
+                                wanted.getHoverName(), neededCount, defaultAddressDisplay));
                     }
                 }
 
@@ -233,9 +242,9 @@ public final class CreateFactoryBridge {
                 if (matchedPanel != null) {
                     int perCraft = Math.max(1, matchedPanel.recipeOutput);
                     int batches = (neededCount + perCraft - 1) / perCraft;
-                    String targetAddr = (matchedPanel.recipeAddress != null && !matchedPanel.recipeAddress.isBlank())
-                        ? matchedPanel.recipeAddress
-                        : defaultAddress;
+                    boolean customAddr = matchedPanel.recipeAddress != null && !matchedPanel.recipeAddress.isBlank();
+                    String targetAddr = customAddr ? matchedPanel.recipeAddress : defaultAddress;
+                    Component targetAddrDisplay = customAddr ? Component.literal(targetAddr) : defaultAddressDisplay;
 
                     PackageOrderWithCrafts craftOrder = buildPanelCraftOrder(matchedPanel, batches);
                     if (craftOrder != null && !craftOrder.isEmpty()) {
@@ -248,16 +257,19 @@ public final class CreateFactoryBridge {
                         );
                         if (ok) {
                             return new OrderResult(OrderStatus.ORDERED_FROM_FACTORY,
-                                "已向机械动力工厂仪表下单生产 " + wanted.getHoverName().getString() + " ×" + (batches * perCraft) + " → " + targetAddr);
+                                Component.translatable("message.biocomputer_maid_bridge.job.craft.create_factory_ordered",
+                                    wanted.getHoverName(), batches * perCraft, targetAddrDisplay));
                         }
-                        return new OrderResult(OrderStatus.REQUEST_REJECTED, "机械动力库存网原料不足或打包机忙碌");
+                        return new OrderResult(OrderStatus.REQUEST_REJECTED,
+                            Component.translatable("message.biocomputer_maid_bridge.job.craft.create_request_rejected"));
                     }
                 }
             } catch (Throwable t) {
                 BiocomputerMaidBridge.LOGGER.warn("Create 6.0 factory order failed for {}: {}", wanted.getItem(), t.getMessage());
             }
         }
-        return new OrderResult(OrderStatus.NO_RECIPE_OR_STOCK, "库存网无现货且未匹配到对应工厂仪表配方");
+        return new OrderResult(OrderStatus.NO_RECIPE_OR_STOCK,
+            Component.translatable("message.biocomputer_maid_bridge.job.craft.create_no_recipe_or_stock"));
     }
 
     @Nullable

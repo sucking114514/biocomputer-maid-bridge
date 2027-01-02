@@ -86,11 +86,15 @@ public class PreciousWarningScreen extends Screen {
         gg.fill(boxLeft, boxTop, boxLeft + boxWidth, boxTop + 24, 0xFF5A1F1D);
         gg.drawCenteredString(this.font, "⚠ " + this.title.getString(), boxLeft + boxWidth / 2, boxTop + 8, 0xFFFFD670);
 
-        String areaLine = String.format(
-            "选区 (%d,%d,%d) ~ (%d,%d,%d) 检测到贵重方块：",
+        String areaLine = Component.translatable(
+            "gui.biocomputer_maid_bridge.precious_area_line",
             minPos.getX(), minPos.getY(), minPos.getZ(),
             maxPos.getX(), maxPos.getY(), maxPos.getZ()
-        );
+        ).getString();
+        int maxAreaW = boxWidth - 20;
+        if (this.font.width(areaLine) > maxAreaW) {
+            areaLine = this.font.plainSubstrByWidth(areaLine, maxAreaW - 6) + "…";
+        }
         gg.drawString(this.font, areaLine, boxLeft + 10, boxTop + 31, 0xFFEAE0D5, false);
 
         int listTop = boxTop + 46;

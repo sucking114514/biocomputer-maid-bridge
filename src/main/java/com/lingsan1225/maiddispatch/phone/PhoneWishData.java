@@ -1,5 +1,6 @@
 package com.lingsan1225.maiddispatch.phone;
 
+import com.lingsan1225.maiddispatch.BiocomputerMaidBridge;
 import com.lingsan1225.maiddispatch.block.MaidRestStationBlockEntity;
 import com.lingsan1225.maiddispatch.compat.ModCompat;
 import com.lingsan1225.maiddispatch.compat.biotech.BiotechCompat;
@@ -8,11 +9,15 @@ import com.lingsan1225.maiddispatch.maid.WirelessIORouter;
 import com.lingsan1225.maiddispatch.workspace.WorkspaceBox;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.HolderLookup;
+import net.minecraft.core.RegistryAccess;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.ListTag;
 import net.minecraft.nbt.StringTag;
 import net.minecraft.nbt.Tag;
+import net.minecraft.network.chat.Component;
+import net.minecraft.network.chat.MutableComponent;
+import net.minecraft.network.chat.contents.PlainTextContents;
 import net.minecraft.resources.ResourceKey;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.MinecraftServer;
@@ -80,26 +85,14 @@ public class PhoneWishData extends SavedData {
             return posString();
         }
 
+        public Component attachmentComponent() {
+            return buildAttachmentComponent(
+                targetPos, boxMin, boxMax, true, schematicFile, itemId, itemCount, listSummary
+            );
+        }
+
         public String attachmentSummary() {
-            List<String> parts = new ArrayList<>();
-            if (boxMin != null && boxMax != null) {
-                int sx = Math.abs(boxMax.getX() - boxMin.getX()) + 1;
-                int sy = Math.abs(boxMax.getY() - boxMin.getY()) + 1;
-                int sz = Math.abs(boxMax.getZ() - boxMin.getZ()) + 1;
-                parts.add("选区 " + sx + "×" + sy + "×" + sz);
-            } else {
-                parts.add("坐标 " + targetPos.getX() + "," + targetPos.getY() + "," + targetPos.getZ());
-            }
-            if (schematicFile != null && !schematicFile.isBlank()) {
-                parts.add("蓝图 " + schematicFile);
-            }
-            if (listSummary != null && !listSummary.isBlank()) {
-                parts.add(listSummary);
-            } else if (itemId != null && !itemId.isBlank() && itemCount > 0) {
-                String shortItem = itemId.contains(":") ? itemId.substring(itemId.indexOf(':') + 1) : itemId;
-                parts.add(shortItem + " ×" + itemCount);
-            }
-            return String.join(" · ", parts);
+            return attachmentComponent().getString();
         }
 
         public CompoundTag toTag() {
@@ -159,19 +152,151 @@ public class PhoneWishData extends SavedData {
         }
     }
 
+    public static Component buildAttachmentComponent(
+        @Nullable BlockPos targetPos,
+        @Nullable BlockPos boxMin,
+        @Nullable BlockPos boxMax,
+        boolean includeCoordsFallback,
+        @Nullable String schematicFile,
+        @Nullable String itemId,
+        int itemCount,
+        @Nullable String listSummary
+    ) {
+        List<Component> parts = new ArrayList<>();
+        if (boxMin != null && boxMax != null) {
+            int sx = Math.abs(boxMax.getX() - boxMin.getX()) + 1;
+            int sy = Math.abs(boxMax.getY() - boxMin.getY()) + 1;
+            int sz = Math.abs(boxMax.getZ() - boxMin.getZ()) + 1;
+            parts.add(Component.translatable("message.biocomputer_maid_bridge.attachment.selection", sx, sy, sz));
+        } else if (includeCoordsFallback && targetPos != null) {
+            parts.add(Component.translatable(
+                "message.biocomputer_maid_bridge.attachment.coords",
+                targetPos.getX(), targetPos.getY(), targetPos.getZ()
+            ));
+        }
+        if (schematicFile != null && !schematicFile.isBlank()) {
+            parts.add(Component.translatable("message.biocomputer_maid_bridge.attachment.schematic", schematicFile));
+        }
+        if (listSummary != null && !listSummary.isBlank()) {
+            parts.add(Component.literal(listSummary));
+        } else if (itemId != null && !itemId.isBlank() && itemCount > 0) {
+            String shortItem = itemId.contains(":") ? itemId.substring(itemId.indexOf(':') + 1) : itemId;
+            parts.add(Component.translatable("message.biocomputer_maid_bridge.attachment.item", shortItem, itemCount));
+        }
+        if (parts.isEmpty()) {
+            return Component.empty();
+        }
+        MutableComponent out = Component.empty();
+        for (int i = 0; i < parts.size(); i++) {
+            if (i > 0) {
+                out.append(Component.literal(" · "));
+            }
+            out.append(parts.get(i));
+        }
+        return out;
+    }
+
     public record ChatMessage(
         boolean fromPlayer,
         String senderLabel,
         String text,
         String attachmentSummary,
         long gameTime,
-        boolean isError
+        boolean isError,
+        @Nullable Component senderComponent,
+        @Nullable Component textComponent,
+        @Nullable Component attachComponent
     ) {
         public ChatMessage(boolean fromPlayer, String senderLabel, String text, String attachmentSummary, long gameTime) {
-            this(fromPlayer, senderLabel, text, attachmentSummary, gameTime, !fromPlayer && looksLikeErrorText(text));
+            this(fromPlayer, senderLabel, text, attachmentSummary, gameTime, !fromPlayer && looksLikeErrorText(text), null, null, null);
         }
 
-        public CompoundTag toTag() {
+        public ChatMessage(boolean fromPlayer, String senderLabel, String text, String attachmentSummary, long gameTime, boolean isError) {
+            this(fromPlayer, senderLabel, text, attachmentSummary, gameTime, isError, null, null, null);
+        }
+
+        public ChatMessage(
+            boolean fromPlayer,
+            String senderLabel,
+            String text,
+            String attachmentSummary,
+            long gameTime,
+            boolean isError,
+            @Nullable Component senderComponent,
+            @Nullable Component textComponent
+        ) {
+            this(fromPlayer, senderLabel, text, attachmentSummary, gameTime, isError, senderComponent, textComponent, null);
+        }
+
+        public static ChatMessage ofComponents(
+            boolean fromPlayer,
+            @Nullable Component senderComponent,
+            @Nullable Component textComponent,
+            String attachmentSummary,
+            long gameTime,
+            boolean isError
+        ) {
+            String fallbackSender = senderComponent == null ? "" : senderComponent.getString();
+            String fallbackText = textComponent == null ? "" : textComponent.getString();
+            return new ChatMessage(
+                fromPlayer,
+                fallbackSender,
+                fallbackText,
+                attachmentSummary == null ? "" : attachmentSummary,
+                gameTime,
+                isError,
+                senderComponent,
+                textComponent,
+                null
+            );
+        }
+
+        public static ChatMessage ofComponents(
+            boolean fromPlayer,
+            @Nullable Component senderComponent,
+            @Nullable Component textComponent,
+            @Nullable Component attachComponent,
+            long gameTime,
+            boolean isError
+        ) {
+            String fallbackSender = senderComponent == null ? "" : senderComponent.getString();
+            String fallbackText = textComponent == null ? "" : textComponent.getString();
+            Component safeAttach = isEmptyComponent(attachComponent) ? null : attachComponent;
+            String fallbackAttach = safeAttach == null ? "" : safeAttach.getString();
+            return new ChatMessage(
+                fromPlayer,
+                fallbackSender,
+                fallbackText,
+                fallbackAttach,
+                gameTime,
+                isError,
+                senderComponent,
+                textComponent,
+                safeAttach
+            );
+        }
+
+        public Component resolvedSenderComponent() {
+            if (senderComponent != null) return senderComponent;
+            return Component.literal(senderLabel == null ? "" : senderLabel);
+        }
+
+        public Component resolvedTextComponent() {
+            if (textComponent != null) return textComponent;
+            return Component.literal(text == null ? "" : text);
+        }
+
+        public boolean hasAttachment() {
+            return !isEmptyComponent(attachComponent) || (attachmentSummary != null && !attachmentSummary.isBlank());
+        }
+
+        public Component resolvedAttachComponent() {
+            if (!isEmptyComponent(attachComponent)) return attachComponent;
+            return Component.literal(attachmentSummary == null ? "" : attachmentSummary);
+        }
+
+        public CompoundTag toTag(@Nullable HolderLookup.Provider registries) {
+            HolderLookup.Provider provider = registries != null ? registries : RegistryAccess.EMPTY;
             CompoundTag tag = new CompoundTag();
             tag.putBoolean("FromPlayer", fromPlayer);
             tag.putString("Sender", senderLabel == null ? "" : senderLabel);
@@ -179,22 +304,88 @@ public class PhoneWishData extends SavedData {
             tag.putString("Attach", attachmentSummary == null ? "" : attachmentSummary);
             tag.putLong("Time", gameTime);
             tag.putBoolean("IsError", isError);
+            if (senderComponent != null) {
+                try {
+                    tag.putString("SenderJson", Component.Serializer.toJson(senderComponent, provider));
+                } catch (Exception e) {
+                    BiocomputerMaidBridge.LOGGER.debug("Failed to serialize ChatMessage senderComponent", e);
+                }
+            }
+            if (textComponent != null) {
+                try {
+                    tag.putString("TextJson", Component.Serializer.toJson(textComponent, provider));
+                } catch (Exception e) {
+                    BiocomputerMaidBridge.LOGGER.debug("Failed to serialize ChatMessage textComponent", e);
+                }
+            }
+            if (!isEmptyComponent(attachComponent)) {
+                try {
+                    tag.putString("AttachJson", Component.Serializer.toJson(attachComponent, provider));
+                } catch (Exception e) {
+                    BiocomputerMaidBridge.LOGGER.debug("Failed to serialize ChatMessage attachComponent", e);
+                }
+            }
             return tag;
         }
 
-        public static ChatMessage fromTag(CompoundTag tag) {
+        public static ChatMessage fromTag(CompoundTag tag, @Nullable HolderLookup.Provider registries) {
+            HolderLookup.Provider provider = registries != null ? registries : RegistryAccess.EMPTY;
             boolean fromPlayer = tag.getBoolean("FromPlayer");
+            String sender = tag.getString("Sender");
             String text = tag.getString("Text");
+            Component senderComp = null;
+            if (tag.contains("SenderJson", Tag.TAG_STRING)) {
+                String senderJson = tag.getString("SenderJson");
+                if (!senderJson.isBlank()) {
+                    try {
+                        senderComp = Component.Serializer.fromJson(senderJson, provider);
+                    } catch (Exception e) {
+                        BiocomputerMaidBridge.LOGGER.debug("Failed to deserialize ChatMessage SenderJson", e);
+                    }
+                }
+            }
+            Component textComp = null;
+            if (tag.contains("TextJson", Tag.TAG_STRING)) {
+                String textJson = tag.getString("TextJson");
+                if (!textJson.isBlank()) {
+                    try {
+                        textComp = Component.Serializer.fromJson(textJson, provider);
+                    } catch (Exception e) {
+                        BiocomputerMaidBridge.LOGGER.debug("Failed to deserialize ChatMessage TextJson", e);
+                    }
+                }
+            }
+            Component attachComp = null;
+            if (tag.contains("AttachJson", Tag.TAG_STRING)) {
+                String attachJson = tag.getString("AttachJson");
+                if (!attachJson.isBlank()) {
+                    try {
+                        attachComp = Component.Serializer.fromJson(attachJson, provider);
+                    } catch (Exception e) {
+                        BiocomputerMaidBridge.LOGGER.debug("Failed to deserialize ChatMessage AttachJson", e);
+                    }
+                }
+            }
             boolean err = tag.contains("IsError") ? tag.getBoolean("IsError") : (!fromPlayer && looksLikeErrorText(text));
             return new ChatMessage(
                 fromPlayer,
-                tag.getString("Sender"),
+                sender,
                 text,
                 tag.getString("Attach"),
                 tag.getLong("Time"),
-                err
+                err,
+                senderComp,
+                textComp,
+                attachComp
             );
         }
+    }
+
+    private static boolean isEmptyComponent(@Nullable Component component) {
+        if (component == null) return true;
+        return component.getSiblings().isEmpty()
+            && component.getContents() instanceof PlainTextContents plain
+            && plain.text().isBlank();
     }
 
     /**
@@ -342,7 +533,7 @@ public class PhoneWishData extends SavedData {
             ListTag msgs = chatsTag.getList(ck, Tag.TAG_COMPOUND);
             List<ChatMessage> list = new ArrayList<>();
             for (int i = 0; i < msgs.size(); i++) {
-                list.add(ChatMessage.fromTag(msgs.getCompound(i)));
+                list.add(ChatMessage.fromTag(msgs.getCompound(i), registries));
             }
             data.chats.put(ck, list);
         }
@@ -386,7 +577,7 @@ public class PhoneWishData extends SavedData {
         CompoundTag chatsTag = new CompoundTag();
         for (Map.Entry<String, List<ChatMessage>> entry : chats.entrySet()) {
             ListTag msgs = new ListTag();
-            for (ChatMessage m : entry.getValue()) msgs.add(m.toTag());
+            for (ChatMessage m : entry.getValue()) msgs.add(m.toTag(registries));
             chatsTag.put(entry.getKey(), msgs);
         }
         root.put("Chats", chatsTag);
@@ -489,10 +680,21 @@ public class PhoneWishData extends SavedData {
         }
         rec.pendingWishes.addLast(envelope);
         // 同步记入玩家的发送气泡
+        Component attachComp = envelope.attachmentComponent();
         appendChatInternal(
             envelope.senderUuid(),
             compKey,
-            new ChatMessage(true, envelope.senderName(), envelope.wishName(), envelope.attachmentSummary(), envelope.sentGameTime())
+            new ChatMessage(
+                true,
+                envelope.senderName(),
+                envelope.wishName(),
+                isEmptyComponent(attachComp) ? "" : attachComp.getString(),
+                envelope.sentGameTime(),
+                false,
+                null,
+                null,
+                isEmptyComponent(attachComp) ? null : attachComp
+            )
         );
         setDirty();
     }
@@ -518,6 +720,44 @@ public class PhoneWishData extends SavedData {
         setDirty();
     }
 
+    public void recordPlayerChat(
+        ServerLevel anyLevel,
+        UUID playerUuid,
+        String contactKey,
+        String senderName,
+        Component text,
+        String attachmentSummary
+    ) {
+        if (playerUuid == null || contactKey == null || contactKey.isBlank() || isEmptyComponent(text)) return;
+        long now = anyLevel.getServer().overworld().getGameTime();
+        Component senderComp = Component.literal(senderName == null ? "" : senderName);
+        appendChatInternal(
+            playerUuid,
+            contactKey,
+            ChatMessage.ofComponents(true, senderComp, text, attachmentSummary == null ? "" : attachmentSummary, now, false)
+        );
+        setDirty();
+    }
+
+    public void recordPlayerChat(
+        ServerLevel anyLevel,
+        UUID playerUuid,
+        String contactKey,
+        String senderName,
+        Component text,
+        @Nullable Component attachComponent
+    ) {
+        if (playerUuid == null || contactKey == null || contactKey.isBlank() || isEmptyComponent(text)) return;
+        long now = anyLevel.getServer().overworld().getGameTime();
+        Component senderComp = Component.literal(senderName == null ? "" : senderName);
+        appendChatInternal(
+            playerUuid,
+            contactKey,
+            ChatMessage.ofComponents(true, senderComp, text, attachComponent, now, false)
+        );
+        setDirty();
+    }
+
     /**
      * 能工智人或休息站向手机发送回复气泡，并实时推送给在线玩家（正常消息播“村民：同意”，错误消息播“村民：拒绝”）。
      */
@@ -527,9 +767,20 @@ public class PhoneWishData extends SavedData {
 
     public void sendReplyToPhone(ServerLevel level, BlockPos computerPos, String senderLabel, String text, boolean isError) {
         if (text == null || text.isBlank()) return;
+        long now = level.getServer().overworld().getGameTime();
+        dispatchComputerReply(level, computerPos, new ChatMessage(false, senderLabel, text.trim(), "", now, isError), now);
+    }
+
+    public void sendReplyToPhone(ServerLevel level, BlockPos computerPos, Component sender, Component text, boolean isError) {
+        if (isEmptyComponent(text)) return;
+        long now = level.getServer().overworld().getGameTime();
+        Component safeSender = sender == null ? Component.empty() : sender;
+        dispatchComputerReply(level, computerPos, ChatMessage.ofComponents(false, safeSender, text, "", now, isError), now);
+    }
+
+    private void dispatchComputerReply(ServerLevel level, BlockPos computerPos, ChatMessage msg, long now) {
         String compKey = computerKey(level.dimension().location(), computerPos);
         ComputerRecord rec = getOrCreateComputer(compKey);
-        long now = level.getServer().overworld().getGameTime();
         rec.lastHeartbeatTick = now;
 
         Set<UUID> recipients = new LinkedHashSet<>();
@@ -540,12 +791,12 @@ public class PhoneWishData extends SavedData {
         }
 
         MinecraftServer server = level.getServer();
-        ChatMessage msg = new ChatMessage(false, senderLabel, text.trim(), "", now, isError);
+        HolderLookup.Provider registries = level.registryAccess();
         for (UUID playerUuid : recipients) {
             appendChatInternal(playerUuid, compKey, msg);
             ServerPlayer online = server.getPlayerList().getPlayer(playerUuid);
             if (online != null) {
-                PacketDistributor.sendToPlayer(online, new PhoneSyncPayloads.PhoneChatPushPayload(compKey, msg.toTag()));
+                PacketDistributor.sendToPlayer(online, new PhoneSyncPayloads.PhoneChatPushPayload(compKey, msg.toTag(registries)));
             }
         }
         setDirty();
@@ -561,14 +812,41 @@ public class PhoneWishData extends SavedData {
     public void pushDirectNotification(ServerLevel anyLevel, UUID playerUuid, String compKey, String senderLabel, String text, boolean isError) {
         if (playerUuid == null || text == null || text.isBlank()) return;
         long now = anyLevel.getServer().overworld().getGameTime();
-        ChatMessage msg = new ChatMessage(false, senderLabel, text.trim(), "", now, isError);
+        pushDirectMessageInternal(anyLevel, playerUuid, compKey, new ChatMessage(false, senderLabel, text.trim(), "", now, isError));
+    }
+
+    public void pushDirectNotification(ServerLevel anyLevel, UUID playerUuid, String compKey, Component sender, Component text, boolean isError) {
+        if (playerUuid == null || isEmptyComponent(text)) return;
+        long now = anyLevel.getServer().overworld().getGameTime();
+        Component safeSender = sender == null ? Component.empty() : sender;
+        pushDirectMessageInternal(anyLevel, playerUuid, compKey, ChatMessage.ofComponents(false, safeSender, text, "", now, isError));
+    }
+
+    private void pushDirectMessageInternal(ServerLevel anyLevel, UUID playerUuid, String compKey, ChatMessage msg) {
         appendChatInternal(playerUuid, compKey, msg);
         setDirty();
 
         ServerPlayer online = anyLevel.getServer().getPlayerList().getPlayer(playerUuid);
         if (online != null) {
-            PacketDistributor.sendToPlayer(online, new PhoneSyncPayloads.PhoneChatPushPayload(compKey, msg.toTag()));
+            PacketDistributor.sendToPlayer(online, new PhoneSyncPayloads.PhoneChatPushPayload(compKey, msg.toTag(anyLevel.registryAccess())));
         }
+    }
+
+    @Nullable
+    private String resolveCourierTargetKey(UUID playerUuid, @Nullable String preferredCompKey) {
+        if (preferredCompKey != null && !preferredCompKey.isBlank()) {
+            return preferredCompKey;
+        }
+        String targetKey = null;
+        long bestTick = Long.MIN_VALUE;
+        for (Map.Entry<String, ComputerRecord> entry : computers.entrySet()) {
+            ComputerRecord rec = entry.getValue();
+            if (rec.knownOwners.contains(playerUuid) && rec.lastHeartbeatTick >= bestTick) {
+                bestTick = rec.lastHeartbeatTick;
+                targetKey = entry.getKey();
+            }
+        }
+        return targetKey;
     }
 
     /**
@@ -584,24 +862,37 @@ public class PhoneWishData extends SavedData {
         String text
     ) {
         if (playerUuid == null || text == null || text.isBlank()) return;
-        String targetKey = (preferredCompKey != null && !preferredCompKey.isBlank()) ? preferredCompKey : null;
-        if (targetKey == null) {
-            long bestTick = Long.MIN_VALUE;
-            for (Map.Entry<String, ComputerRecord> entry : computers.entrySet()) {
-                ComputerRecord rec = entry.getValue();
-                if (rec.knownOwners.contains(playerUuid) && rec.lastHeartbeatTick >= bestTick) {
-                    bestTick = rec.lastHeartbeatTick;
-                    targetKey = entry.getKey();
-                }
-            }
-        }
+        String targetKey = resolveCourierTargetKey(playerUuid, preferredCompKey);
         if (targetKey != null) {
             pushDirectNotification(anyLevel, playerUuid, targetKey, senderLabel, text);
             return;
         }
         ServerPlayer online = anyLevel.getServer().getPlayerList().getPlayer(playerUuid);
         if (online != null) {
-            online.displayClientMessage(net.minecraft.network.chat.Component.literal(senderLabel + " " + text), false);
+            online.displayClientMessage(Component.literal(senderLabel + " " + text), false);
+        }
+    }
+
+    public void pushCourierReceipt(
+        ServerLevel anyLevel,
+        UUID playerUuid,
+        @Nullable String preferredCompKey,
+        Component sender,
+        Component text,
+        boolean isError
+    ) {
+        if (playerUuid == null || isEmptyComponent(text)) return;
+        String targetKey = resolveCourierTargetKey(playerUuid, preferredCompKey);
+        if (targetKey != null) {
+            pushDirectNotification(anyLevel, playerUuid, targetKey, sender, text, isError);
+            return;
+        }
+        ServerPlayer online = anyLevel.getServer().getPlayerList().getPlayer(playerUuid);
+        if (online != null) {
+            Component line = isEmptyComponent(sender)
+                ? text
+                : Component.empty().append(sender).append(Component.literal(" ")).append(text);
+            online.displayClientMessage(line, false);
         }
     }
 
@@ -730,10 +1021,11 @@ public class PhoneWishData extends SavedData {
                     ServerPlayer online = server.getPlayerList().getPlayer(ownerUuid);
                     if (online == null) continue;
                     if (newlyErrored) {
-                        String reason = probed.errorDetail().isBlank() ? "程序运行异常" : probed.errorDetail();
+                        Component reasonComp = StationMessages.biocomputerErrorDetailComponent(probed.errorDetail());
                         pushDirectNotification(
                             overworld, ownerUuid, compKey,
-                            "能工智人", "程序报错已停止（" + reason + "），请检查拼图后重新启动！",
+                            StationMessages.biocomputerSender(),
+                            Component.translatable("message.biocomputer_maid_bridge.biocomputer.runtime_stopped", reasonComp),
                             true
                         );
                     }
@@ -806,6 +1098,19 @@ public class PhoneWishData extends SavedData {
                 ct.putString("Kind", ProgravityPhoneItem.ContactKind.BIOCOMPUTER.getSerializedName());
                 ct.putString("State", state);
                 ct.putString("ErrorDetail", detailOut[0]);
+                if (detailOut[0] != null && !detailOut[0].isBlank()) {
+                    try {
+                        ct.putString(
+                            "ErrorDetailJson",
+                            Component.Serializer.toJson(
+                                StationMessages.biocomputerErrorDetailComponent(detailOut[0]),
+                                player.registryAccess()
+                            )
+                        );
+                    } catch (Exception e) {
+                        BiocomputerMaidBridge.LOGGER.debug("Failed to serialize biocomputer ErrorDetailJson", e);
+                    }
+                }
                 ct.putBoolean("Online", online);
                 ct.putBoolean("ChunkLoaded", loadedOut[0]);
 
@@ -823,12 +1128,13 @@ public class PhoneWishData extends SavedData {
 
             ListTag msgTags = new ListTag();
             List<ChatMessage> history = getChatHistory(player.getUUID(), compKey);
+            HolderLookup.Provider registries = player.registryAccess();
             int msgLimit = (activeContactKey == null || compKey.equals(activeContactKey))
                 ? MAX_CHAT_HISTORY
                 : MAX_INACTIVE_SNAPSHOT_CHAT_HISTORY;
             int startIdx = Math.max(0, history.size() - msgLimit);
             for (int i = startIdx; i < history.size(); i++) {
-                msgTags.add(history.get(i).toTag());
+                msgTags.add(history.get(i).toTag(registries));
             }
             ct.put("Messages", msgTags);
             contactsData.put(compKey, ct);
@@ -844,6 +1150,7 @@ public class PhoneWishData extends SavedData {
         if (parsed == null || !parsed.isStation()) {
             ct.putString("State", ModCompat.STATE_STOPPED);
             ct.putString("ErrorDetail", "");
+            ct.putString("ErrorDetailJson", "");
             ct.putBoolean("Online", false);
             return;
         }
@@ -853,12 +1160,17 @@ public class PhoneWishData extends SavedData {
         if (level == null || station == null) {
             ct.putString("State", ModCompat.STATE_STOPPED);
             ct.putString("ErrorDetail", "");
+            ct.putString("ErrorDetailJson", "");
             ct.putBoolean("Online", false);
             return;
         }
         boolean alerting = station.getAlertState().isAlerting();
         ct.putString("State", alerting ? ModCompat.STATE_ERROR : ModCompat.STATE_RUNNING);
         ct.putString("ErrorDetail", station.getAlertDetail());
+        String alertDetailJson = station.getAlertDetailJson();
+        if (alertDetailJson != null && !alertDetailJson.isEmpty()) {
+            ct.putString("ErrorDetailJson", alertDetailJson);
+        }
         ct.putBoolean("Online", true);
         String liveStationName = ProgravityPhoneItem.sanitizeAlias(station.getStationName());
         ct.putString("StationName", liveStationName.isBlank() ? station.getStationName() : liveStationName);

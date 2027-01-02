@@ -33,7 +33,7 @@ public final class BiotechClientCompat {
         ScreenHookHolder.onInit(event);
     }
 
-    public static boolean notifyPresetScreenUpdate(String feedback) {
+    public static boolean notifyPresetScreenUpdate(Component feedback) {
         if (!ModCompat.isBiotechLoaded()) return false;
         return PresetRefreshHolder.onUpdate(feedback);
     }
@@ -51,7 +51,7 @@ public final class BiotechClientCompat {
         int rawOpCount
     ) {
         if (!ModCompat.isBiotechLoaded()) {
-            return "未安装 Create: Biotech（能工智人）模组";
+            return Component.translatable("gui.biocomputer_maid_bridge.ai.err_biotech_missing").getString();
         }
         return ProgramValidatorHolder.validate(programJson, ctxObj, blockLimit, allowedOps, rawOpCount);
     }
@@ -73,7 +73,7 @@ public final class BiotechClientCompat {
     }
 
     private static final class PresetRefreshHolder {
-        static boolean onUpdate(String feedback) {
+        static boolean onUpdate(Component feedback) {
             Minecraft mc = Minecraft.getInstance();
             if (mc.screen instanceof ProgramPresetScreen presetScreen) {
                 presetScreen.onServerUpdate(feedback);
@@ -89,38 +89,37 @@ public final class BiotechClientCompat {
             ComputerLibrary.LibrarySet libSet = parseLibrarySet(ctxObj);
             Optional<ComputerProgram> parsed = ComputerProgramJson.fromJson(programJson);
             if (parsed.isEmpty()) {
-                return "ComputerProgramJson.fromJson 解析失败：请确保 format='create_biotech.scratch', version=7 且 commands/inputs/bodies 结构合法";
+                return Component.translatable("gui.biocomputer_maid_bridge.ai.err_biotech_parse").getString();
             }
             ComputerCatalog clientCatalog = ComputerCatalog.client();
             ComputerProgram prog = parsed.get();
             if (clientCatalog != null && !clientCatalog.categories().isEmpty()) {
                 ComputerProgram rebound = prog.rebind(clientCatalog);
                 if (!rebound.fits(blockLimit)) {
-                    return "程序积木步数超出上限 blockLimit=" + blockLimit + "，请精简积木数量";
+                    return Component.translatable("gui.biocomputer_maid_bridge.ai.err_biotech_limit_simplify", blockLimit).getString();
                 }
                 ComputerBlockDefinition unavail = rebound.firstUnavailable(libSet);
                 if (unavail != null) {
                     return unavail.missing()
-                        ? ("包含未注册或拼写错误的积木 op='" + unavail.id() + "'，请严格从 allowedBlocks 中选择")
-                        : ("积木 '" + unavail.id() + "' 所需支持库未在该能工智人解锁，请改用已解锁积木");
+                        ? Component.translatable("gui.biocomputer_maid_bridge.ai.err_biotech_unknown_op", unavail.id().toString()).getString()
+                        : Component.translatable("gui.biocomputer_maid_bridge.ai.err_biotech_locked_op", unavail.id().toString()).getString();
                 }
                 if (rebound.hasEmptyInputs()) {
-                    return "存在未填写值的空输入槽（hasEmptyInputs=true），请补全所有 inputs 字段";
+                    return Component.translatable("gui.biocomputer_maid_bridge.ai.err_biotech_empty_inputs").getString();
                 }
                 int parsedOpCount = countOpNodes(JsonParser.parseString(ComputerProgramJson.toJson(rebound)));
                 if (parsedOpCount < rawOpCount) {
-                    return "部分嵌套积木在反序列化时被丢弃（原始 " + rawOpCount + " 块 → 解析后仅剩 " + parsedOpCount
-                        + " 块），请检查嵌套积木是否误带了 type/value 字段或缺少 shape 字段！";
+                    return Component.translatable("gui.biocomputer_maid_bridge.ai.err_biotech_dropped_nodes", rawOpCount, parsedOpCount).getString();
                 }
                 return null;
             }
             if (!prog.fits(blockLimit)) {
-                return "程序积木步数超出上限 blockLimit=" + blockLimit;
+                return Component.translatable("gui.biocomputer_maid_bridge.ai.err_biotech_limit", blockLimit).getString();
             }
             if (!allowedOps.isEmpty()) {
                 String badOp = findDisallowedOp(JsonParser.parseString(programJson), allowedOps);
                 if (badOp != null) {
-                    return "积木 op='" + badOp + "' 不在当前能工智人允许的 allowedBlocks 列表中";
+                    return Component.translatable("gui.biocomputer_maid_bridge.ai.err_biotech_disallowed_op", badOp).getString();
                 }
             }
             return null;

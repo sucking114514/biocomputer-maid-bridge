@@ -6,10 +6,14 @@ import com.lingsan1225.maiddispatch.compat.biotech.BiotechClientCompat;
 import com.lingsan1225.maiddispatch.phone.PhoneSyncPayloads;
 import com.lingsan1225.maiddispatch.phone.PhoneWishData;
 import com.lingsan1225.maiddispatch.phone.ProgravityPhoneItem;
+import com.lingsan1225.maiddispatch.phone.StationNames;
 import com.lingsan1225.maiddispatch.phone.SupplyKitData;
 import com.lingsan1225.maiddispatch.workspace.WorkspaceBox;
+import net.minecraft.ChatFormatting;
 import net.minecraft.client.Minecraft;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.HolderLookup;
+import net.minecraft.core.RegistryAccess;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.ListTag;
 import net.minecraft.nbt.Tag;
@@ -35,6 +39,7 @@ public final class PhoneClientHandlers {
         ProgravityPhoneItem.ContactKind kind,
         String state,
         String errorDetail,
+        @Nullable Component errorDetailComponent,
         List<String> registeredWishes,
         List<PhoneWishData.ChatMessage> messages,
         boolean loaded,
@@ -56,7 +61,7 @@ public final class PhoneClientHandlers {
             List<PhoneWishData.ChatMessage> messages
         ) {
             this(
-                ProgravityPhoneItem.ContactKind.BIOCOMPUTER, state, errorDetail, registeredWishes, messages,
+                ProgravityPhoneItem.ContactKind.BIOCOMPUTER, state, errorDetail, null, registeredWishes, messages,
                 ModCompat.STATE_RUNNING.equals(state), 0, 0, 0, "none", 0L, List.of(), false, 0, List.of(), null
             );
         }
@@ -73,9 +78,16 @@ public final class PhoneClientHandlers {
             return ModCompat.STATE_ERROR.equals(state);
         }
 
+        public String resolvedErrorDetail() {
+            if (errorDetailComponent != null) {
+                return errorDetailComponent.getString();
+            }
+            return errorDetail == null ? "" : errorDetail;
+        }
+
         public ContactRuntimeView withMessages(List<PhoneWishData.ChatMessage> nextMsgs) {
             return new ContactRuntimeView(
-                kind, state, errorDetail, registeredWishes, nextMsgs,
+                kind, state, errorDetail, errorDetailComponent, registeredWishes, nextMsgs,
                 loaded, idleMaids, totalMaids, queueSize, alertState, workspaceUnionVolume, workspaceBoxes,
                 hasWarpUpgrade, combatSupportActiveCount, backpackLabels, stationName
             );
@@ -83,7 +95,7 @@ public final class PhoneClientHandlers {
 
         public ContactRuntimeView withWorkspace(long nextUnionVolume, List<WorkspaceBox> nextBoxes) {
             return new ContactRuntimeView(
-                kind, state, errorDetail, registeredWishes, messages,
+                kind, state, errorDetail, errorDetailComponent, registeredWishes, messages,
                 loaded, idleMaids, totalMaids, queueSize, alertState,
                 Math.max(0L, nextUnionVolume), nextBoxes == null ? List.of() : List.copyOf(nextBoxes),
                 hasWarpUpgrade, combatSupportActiveCount, backpackLabels, stationName
@@ -123,6 +135,17 @@ public final class PhoneClientHandlers {
     private static PhoneMetaView PHONE_META_CACHE = null;
 
     private PhoneClientHandlers() {}
+
+    private static HolderLookup.Provider resolveClientRegistries() {
+        Minecraft mc = Minecraft.getInstance();
+        if (mc.level != null) {
+            return mc.level.registryAccess();
+        }
+        if (mc.getConnection() != null) {
+            return mc.getConnection().registryAccess();
+        }
+        return RegistryAccess.EMPTY;
+    }
 
     @Nullable
     public static PhoneMetaView getPhoneMetaCache() {
@@ -175,13 +198,15 @@ public final class PhoneClientHandlers {
         if (!active.isStation() || !currentDim.equals(active.dimension())) return null;
         ContactRuntimeView view = CONTACT_CACHE.get(active.contactKey());
         List<WorkspaceBox> boxes = view != null ? view.workspaceBoxes() : List.of();
-        String resolvedName = (view != null && view.stationName() != null && !view.stationName().isBlank())
+        String rawName = (view != null && view.stationName() != null && !view.stationName().isBlank())
             ? view.stationName()
             : active.alias();
+        String resolvedName = ProgravityPhoneItem.displayAliasString(ProgravityPhoneItem.ContactKind.STATION, rawName);
         return new ActiveStationWorkspace(active.contactKey(), resolvedName, active.dimension(), active.pos(), boxes);
     }
 
     public static void onStateSnapshot(CompoundTag data, boolean openScreen) {
+        HolderLookup.Provider registries = resolveClientRegistries();
         CompoundTag contactsTag = data.getCompound("ContactsData");
         for (String key : contactsTag.getAllKeys()) {
             CompoundTag ct = contactsTag.getCompound(key);
@@ -195,6 +220,17 @@ public final class PhoneClientHandlers {
                     : ModCompat.STATE_STOPPED;
             }
             String errorDetail = ct.getString("ErrorDetail");
+            Component errorDetailComp = null;
+            if (ct.contains("ErrorDetailJson", Tag.TAG_STRING)) {
+                String errorDetailJson = ct.getString("ErrorDetailJson");
+                if (!errorDetailJson.isBlank()) {
+                    try {
+                        errorDetailComp = Component.Serializer.fromJson(errorDetailJson, registries);
+                    } catch (Exception ignored) {
+                        errorDetailComp = null;
+                    }
+                }
+            }
             boolean loaded = ct.contains("ChunkLoaded") ? ct.getBoolean("ChunkLoaded") : ct.getBoolean("Online");
 
             List<String> wishes = new ArrayList<>();
@@ -206,7 +242,7 @@ public final class PhoneClientHandlers {
             List<PhoneWishData.ChatMessage> msgs = new ArrayList<>();
             ListTag mList = ct.getList("Messages", Tag.TAG_COMPOUND);
             for (int i = 0; i < mList.size(); i++) {
-                msgs.add(PhoneWishData.ChatMessage.fromTag(mList.getCompound(i)));
+                msgs.add(PhoneWishData.ChatMessage.fromTag(mList.getCompound(i), registries));
             }
 
             List<WorkspaceBox> wsBoxes = new ArrayList<>();
@@ -235,6 +271,7 @@ public final class PhoneClientHandlers {
                 kind,
                 state,
                 errorDetail,
+                errorDetailComp,
                 wishes,
                 msgs,
                 loaded,
@@ -302,6 +339,7 @@ public final class PhoneClientHandlers {
                 ProgravityPhoneItem.ContactKind.STATION,
                 ModCompat.STATE_RUNNING,
                 "",
+                null,
                 List.of(),
                 List.of(),
                 true,
@@ -324,7 +362,7 @@ public final class PhoneClientHandlers {
     }
 
     public static void onChatPush(String computerKey, CompoundTag messageTag) {
-        PhoneWishData.ChatMessage msg = PhoneWishData.ChatMessage.fromTag(messageTag);
+        PhoneWishData.ChatMessage msg = PhoneWishData.ChatMessage.fromTag(messageTag, resolveClientRegistries());
         ContactRuntimeView old = CONTACT_CACHE.getOrDefault(
             computerKey,
             new ContactRuntimeView(ModCompat.STATE_STOPPED, "", List.of(), List.of())
@@ -350,11 +388,12 @@ public final class PhoneClientHandlers {
         } else {
             UNREAD_COUNTS.merge(computerKey, 1, Integer::sum);
             if (mc.player != null) {
-                String textColor = msg.isError() ? "§c" : "§f";
-                mc.player.displayClientMessage(
-                    Component.literal("§b[Progravity OS] §e" + msg.senderLabel() + "§7: " + textColor + msg.text()),
-                    true
-                );
+                Component actionBar = Component.empty()
+                    .append(Component.literal("[Progravity OS] ").withStyle(ChatFormatting.AQUA))
+                    .append(msg.resolvedSenderComponent().copy().withStyle(ChatFormatting.YELLOW))
+                    .append(Component.literal(": ").withStyle(ChatFormatting.GRAY))
+                    .append(msg.resolvedTextComponent().copy().withStyle(msg.isError() ? ChatFormatting.RED : ChatFormatting.WHITE));
+                mc.player.displayClientMessage(actionBar, true);
             }
         }
     }
@@ -369,7 +408,7 @@ public final class PhoneClientHandlers {
         Minecraft.getInstance().setScreen(new PreciousWarningScreen(minPos, maxPos, map));
     }
 
-    public static void onPresetList(CompoundTag listTag, String feedback) {
+    public static void onPresetList(CompoundTag listTag, Component feedback) {
         parsePresetList(listTag);
         if (BiotechClientCompat.notifyPresetScreenUpdate(feedback)) {
             return;
@@ -380,11 +419,11 @@ public final class PhoneClientHandlers {
         }
     }
 
-    public static void onAiContextSnapshot(String contactKey, boolean ok, String errorMsg, String contextJson) {
+    public static void onAiContextSnapshot(String contactKey, boolean ok, Component errorMsg, String contextJson) {
         AiAssistantClient.onContextSnapshot(contactKey, ok, errorMsg, contextJson);
     }
 
-    public static void onAiApplyResult(String contactKey, boolean ok, String message, boolean hasBackup, boolean clearDraft) {
+    public static void onAiApplyResult(String contactKey, boolean ok, Component message, boolean hasBackup, boolean clearDraft) {
         AiAssistantClient.onApplyResult(contactKey, ok, message, hasBackup, clearDraft);
     }
 

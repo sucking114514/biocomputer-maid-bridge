@@ -2,7 +2,7 @@
   <img src="src/main/resources/logo.png" alt="Maid Dispatch Hub" width="180" />
 </p>
 
-# 车万女仆：调度中枢 / Maid Dispatch Hub v2.1.2
+# 车万女仆：调度中枢 / Maid Dispatch Hub v2.1.3
 
 > A **Zero-Mixin** Minecraft **1.21.1 NeoForge** addon for **Touhou Little Maid** — build a **2×1×2 Maid Rest Station**, command your squad remotely with the **Progravity OS Wish Terminal**, automate base building, dual-track workshop/factory crafting, 2×2 chunk spiral mining, cross-dimensional armed combat support, and natural-language AI dispatching!
 >
@@ -10,7 +10,7 @@
 
 ![Minecraft](https://img.shields.io/badge/Minecraft-1.21.1-brightgreen)
 ![Loader](https://img.shields.io/badge/Loader-NeoForge%2021.1+-orange)
-![Version](https://img.shields.io/badge/Version-2.1.2-blue)
+![Version](https://img.shields.io/badge/Version-2.1.3-blue)
 [![License](https://img.shields.io/badge/License-MIT-blue)](LICENSE)
 
 ---
@@ -59,8 +59,9 @@
 
 ### 7. Progravity AI 助手 & 内置双语帕秋莉手册 / AI Assistant & Guidebook
 - **本机零泄露 AI 助手**：支持接入 DeepSeek / OpenAI / 本地 Ollama 等兼容接口，API Key 独立保存在操作系统用户级私有目录（Windows：`%LOCALAPPDATA%\biocomputer_maid_bridge\ai_secret.json`；Linux/macOS：`${XDG_CONFIG_HOME:-~/.config}/biocomputer_maid_bridge/ai_secret.json`，并支持只读环境变量 `PROGRAVITY_AI_API_KEY`），启动自动迁移清空旧版 `client.toml` 残留密钥——打包分享整合包 `config/` 绝不泄露密钥，且永不传服务端、不入存档、不写日志。测试连通同步校验 Model 列表，支持多行大窗、顶部 `?` 示例词、多步骤默认串行调度、**「✎ 修改方案」**迭代与左键气泡**「↺ 撤回并编辑」**；在能工智人模式下支持自动生成、离线校验、自修复与一键回滚。
+- **全量中英双语本地化**：完整覆盖全部客户端界面、服务端任务与工作区通知、默认站名/别名/套组名、帕秋莉双语图文手册，以及休息站英文长文案自适应排版与跑屏滚动；AI 助手回复自动跟随客户端游戏语言。
 - **双语图文手册**：安装 `Patchouli` 时首次入世自动发放 **9 章 22 篇 91 页**中英双语图文指导书《车万女仆：调度中枢 手册》。
-- **内置版本更新检测提醒**：复用 NeoForge 原生 `VersionChecker` 异步检测新版本，主菜单 Mods 列表展示更新角标，首次进档于聊天栏单次提醒并附可点击下载链接与更新摘要；断网或异常全静默，整合包作者亦可在客户端配置 `biocomputer_maid_bridge-client.toml` 中将 `enableUpdateNotification` 设为 `false` 关闭进档提醒。
+- **内置版本更新检测提醒**：复用 NeoForge 原生 `VersionChecker` 异步检测新版本，主菜单 Mods 列表展示更新角标，首次进档于聊天栏按客户端语言单次提醒新版本号并附可点击下载链接；断网或异常全静默，整合包作者亦可在客户端配置 `biocomputer_maid_bridge-client.toml` 中将 `enableUpdateNotification` 设为 `false` 关闭进档提醒。
 
 ### 8. 可选模组软兼容 / Optional Soft Integrations
 - **Sophisticated Backpacks / Storage**：为精妙背包提供「快递升级」，单张隙间双向跨维度补货/卸货，支持**原版/精妙潜影盒等不可嵌套物品直转基地非潜影盒仓库**，严格保护记忆锁定槽，多背包可在后勤抽屉按「目标隙间」切换；同时为精妙存储限类桶（`Limited Barrel`）提供零硬依赖软兼容，支持锁定空槽正常存入与自动槽位记忆。
@@ -94,7 +95,7 @@
    ./gradlew build
    ```
    （Windows 可执行 `gradlew.bat build`）
-4. 编译产物位于 `build/libs/biocomputer_maid_bridge-2.1.2.jar`。
+4. 编译产物位于 `build/libs/biocomputer_maid_bridge-2.1.3.jar`。
 
 ---
 

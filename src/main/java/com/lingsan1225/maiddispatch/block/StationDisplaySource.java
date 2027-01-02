@@ -1,5 +1,6 @@
 package com.lingsan1225.maiddispatch.block;
 
+import com.lingsan1225.maiddispatch.phone.StationNames;
 import com.simibubi.create.content.redstone.displayLink.DisplayLinkContext;
 import com.simibubi.create.content.redstone.displayLink.source.SingleLineDisplaySource;
 import com.simibubi.create.content.redstone.displayLink.target.DisplayTargetStats;
@@ -32,7 +33,7 @@ public class StationDisplaySource extends SingleLineDisplaySource {
             return EMPTY_LINE;
         }
 
-        String name = be.getStationName();
+        Component name = StationNames.displayComponent(be.getStationName());
         return switch (be.getAlertState()) {
             case FULL -> Component.translatable("display.biocomputer_maid_bridge.alert_full", name);
             case MISSING_SUPPLY -> Component.translatable("display.biocomputer_maid_bridge.alert_missing_supply", name);

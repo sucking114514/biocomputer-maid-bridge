@@ -5,6 +5,7 @@ import com.lingsan1225.maiddispatch.maid.BackpackCourierBinding;
 import com.lingsan1225.maiddispatch.maid.CombatSupportService;
 import com.lingsan1225.maiddispatch.maid.WirelessIORouter;
 import com.lingsan1225.maiddispatch.phone.PhoneWishData;
+import com.lingsan1225.maiddispatch.phone.StationMessages;
 import com.lingsan1225.maiddispatch.util.BridgeSounds;
 import com.github.tartaricacid.touhoulittlemaid.entity.passive.EntityMaid;
 import com.github.tartaricacid.touhoulittlemaid.item.ItemWirelessIO;
@@ -55,6 +56,29 @@ public final class BackpackCourierService {
         boolean fromStorageFallback
     ) {}
 
+    private static final class MovedItemEntry {
+        final Component displayName;
+        int count;
+
+        MovedItemEntry(Component displayName, int count) {
+            this.displayName = displayName;
+            this.count = count;
+        }
+    }
+
+    private static void recordMovedItem(Map<String, MovedItemEntry> summary, ItemStack stack, int moved) {
+        if (moved <= 0 || stack.isEmpty()) return;
+        ResourceLocation itemId = BuiltInRegistries.ITEM.getKey(stack.getItem());
+        Component displayName = stack.getHoverName();
+        String key = (itemId != null ? itemId.toString() : "unknown") + "|" + displayName.getString();
+        MovedItemEntry entry = summary.get(key);
+        if (entry == null) {
+            summary.put(key, new MovedItemEntry(displayName.copy(), moved));
+        } else {
+            entry.count += moved;
+        }
+    }
+
     /**
      * 女仆 -> 玩家精妙背包（跨维度空投补货）。
      * 当指定了 extraItemFilter / maxTotalCount 时，严格只投递匹配的物品与数量，绝不夹带女仆自带食物或杂物。
@@ -88,7 +112,7 @@ public final class BackpackCourierService {
         boolean ioBlacklist = ItemWirelessIO.isBlacklist(ioStack);
 
         int totalMoved = 0;
-        Map<String, Integer> movedSummary = new LinkedHashMap<>();
+        Map<String, MovedItemEntry> movedSummary = new LinkedHashMap<>();
 
         // 1) 女仆背包 0..35 格
         int bpSlots = Math.min(36, backpack.getSlots());
@@ -111,7 +135,7 @@ public final class BackpackCourierService {
             if (moved > 0) {
                 backpack.extractItem(slot, moved, false);
                 totalMoved += moved;
-                movedSummary.merge(extracted.getHoverName().getString(), moved, Integer::sum);
+                recordMovedItem(movedSummary, extracted, moved);
             }
         }
 
@@ -136,7 +160,7 @@ public final class BackpackCourierService {
             if (moved > 0) {
                 hands.extractItem(h, moved, false);
                 totalMoved += moved;
-                movedSummary.merge(extracted.getHoverName().getString(), moved, Integer::sum);
+                recordMovedItem(movedSummary, extracted, moved);
             }
         }
 
@@ -180,7 +204,7 @@ public final class BackpackCourierService {
         boolean ioBlacklist = ItemWirelessIO.isBlacklist(ioStack);
 
         int totalMoved = 0;
-        Map<String, Integer> movedSummary = new LinkedHashMap<>();
+        Map<String, MovedItemEntry> movedSummary = new LinkedHashMap<>();
 
         for (int slot = 0; slot < bpInv.getSlots(); slot++) {
             // 保护精妙背包的记忆锁定槽！
@@ -203,7 +227,7 @@ public final class BackpackCourierService {
 
                 bpInv.extractItem(slot, moved, false);
                 totalMoved += moved;
-                movedSummary.merge(simulated.getHoverName().getString(), moved, Integer::sum);
+                recordMovedItem(movedSummary, simulated, moved);
             }
         }
 
@@ -291,7 +315,7 @@ public final class BackpackCourierService {
 
         int totalMoved = 0;
         boolean blockedByFullDest = false;
-        Map<String, Integer> movedSummary = new LinkedHashMap<>();
+        Map<String, MovedItemEntry> movedSummary = new LinkedHashMap<>();
 
         for (int slot = 0; slot < bpInv.getSlots(); slot++) {
             if (maxTotalCount > 0 && totalMoved >= maxTotalCount) break;
@@ -342,7 +366,7 @@ public final class BackpackCourierService {
                 }
                 if (moved > 0) {
                     totalMoved += moved;
-                    movedSummary.merge(extracted.getHoverName().getString(), moved, Integer::sum);
+                    recordMovedItem(movedSummary, extracted, moved);
                 } else {
                     break;
                 }
@@ -419,8 +443,8 @@ public final class BackpackCourierService {
             if (!extracted.isEmpty()) {
                 commitBackpackChange(level, resolved);
                 if (!suppressReceipt) {
-                    Map<String, Integer> summary = new LinkedHashMap<>();
-                    summary.put(extracted.getHoverName().getString(), extracted.getCount());
+                    Map<String, MovedItemEntry> summary = new LinkedHashMap<>();
+                    recordMovedItem(summary, extracted, extracted.getCount());
                     sendCourierReceipt(level, station, binding, resolved.holderPlayer(), sourceComputerKey, false, extracted.getCount(), summary);
                 }
                 return extracted;
@@ -603,7 +627,7 @@ public final class BackpackCourierService {
         @Nullable String sourceComputerKey,
         boolean isDeliveryToBackpack,
         int totalMoved,
-        Map<String, Integer> movedSummary
+        Map<String, MovedItemEntry> movedSummary
     ) {
         UUID notifyUuid = holderPlayer != null ? holderPlayer.getUUID() : binding.ownerUuid();
         ServerPlayer targetPlayer = holderPlayer != null
@@ -620,18 +644,24 @@ public final class BackpackCourierService {
             );
         }
 
-        String itemsText = formatItemSummary(movedSummary);
-        String msg = isDeliveryToBackpack
-            ? "跨维度快递已送达「" + binding.displayBackpackLabel() + "」：" + itemsText + "（共 " + totalMoved + " 件）"
-            : "已从「" + binding.displayBackpackLabel() + "」跨维度收件回库：" + itemsText + "（共 " + totalMoved + " 件）";
+        Component itemsComp = formatItemSummaryComponent(movedSummary);
+        Component msg = Component.translatable(
+            isDeliveryToBackpack
+                ? "message.biocomputer_maid_bridge.courier.delivered"
+                : "message.biocomputer_maid_bridge.courier.collected",
+            binding.displayBackpackComponent(),
+            itemsComp,
+            totalMoved
+        );
 
         if (notifyUuid != null) {
             PhoneWishData.get(level).pushCourierReceipt(
                 level,
                 notifyUuid,
                 sourceComputerKey,
-                "【快递·" + station.getStationName() + "】",
-                msg
+                StationMessages.courierSender(station.getStationName()),
+                msg,
+                false
             );
         }
     }
@@ -649,23 +679,32 @@ public final class BackpackCourierService {
             level,
             notifyUuid,
             sourceComputerKey,
-            "【快递·" + station.getStationName() + "】",
-            "无法投递：目标「" + binding.displayBackpackLabel() + "」未安装「快递升级」芯片！"
+            StationMessages.courierSender(station.getStationName()),
+            Component.translatable(
+                "message.biocomputer_maid_bridge.courier.missing_upgrade",
+                binding.displayBackpackComponent()
+            ),
+            true
         );
     }
 
-    private static String formatItemSummary(Map<String, Integer> map) {
-        StringBuilder sb = new StringBuilder();
-        int shown = 0;
-        for (Map.Entry<String, Integer> e : map.entrySet()) {
-            if (shown >= 3) {
-                sb.append(" 等");
+    private static Component formatItemSummaryComponent(Map<String, MovedItemEntry> map) {
+        java.util.List<Component> parts = new java.util.ArrayList<>();
+        boolean truncated = false;
+        for (MovedItemEntry e : map.values()) {
+            if (parts.size() >= 3) {
+                truncated = true;
                 break;
             }
-            if (shown > 0) sb.append("、");
-            sb.append(e.getKey()).append("×").append(e.getValue());
-            shown++;
+            parts.add(Component.translatable(
+                "message.biocomputer_maid_bridge.item_count",
+                e.displayName.copy(),
+                e.count
+            ));
         }
-        return sb.toString();
+        Component joined = StationMessages.joinList(parts);
+        return truncated
+            ? Component.translatable("message.biocomputer_maid_bridge.courier.items_more", joined)
+            : joined;
     }
 }

@@ -266,9 +266,14 @@ public final class StationSyncPayloads {
             if (res.removed()) {
                 BridgeSounds.playPersonal(sp, net.minecraft.sounds.SoundEvents.SLIME_BLOCK_BREAK,
                     net.minecraft.sounds.SoundSource.PLAYERS, 0.7F, 1.15F);
-                String role = res.wasOutput() ? "产物口" : "原料口";
-                sp.displayClientMessage(net.minecraft.network.chat.Component.literal(
-                    "§e[工厂标记卡] §f已取消绑定" + role + " §b[" + res.code() + "] §7(" + target.toShortString() + ")"
+                net.minecraft.network.chat.Component role = net.minecraft.network.chat.Component.translatable(
+                    res.wasOutput()
+                        ? "message.biocomputer_maid_bridge.factory_card.role_output"
+                        : "message.biocomputer_maid_bridge.factory_card.role_input"
+                );
+                sp.displayClientMessage(net.minecraft.network.chat.Component.translatable(
+                    "message.biocomputer_maid_bridge.factory_card.unbound",
+                    role, res.code(), target.toShortString()
                 ), true);
             }
         });
@@ -420,7 +425,9 @@ public final class StationSyncPayloads {
             if (!parsed.isEmpty()) {
                 var check = CombatSupportService.validateTemplateSlot(slot, be.getSupportCombatMode(), parsed);
                 if (!check.valid()) {
-                    sp.displayClientMessage(net.minecraft.network.chat.Component.literal("§c[武装配装] " + check.rejectReason()), true);
+                    sp.displayClientMessage(net.minecraft.network.chat.Component.translatable(
+                        "gui.biocomputer_maid_bridge.armory_reject", check.rejectComponent()
+                    ), true);
                     BridgeSounds.playPersonal(sp, net.minecraft.sounds.SoundEvents.VILLAGER_NO,
                         net.minecraft.sounds.SoundSource.PLAYERS, 0.7F, 1.0F);
                     return;

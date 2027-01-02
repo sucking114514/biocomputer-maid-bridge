@@ -18,6 +18,8 @@ import com.lingsan1225.maiddispatch.maid.jobs.HiddenJobSupport;
 import com.lingsan1225.maiddispatch.maid.jobs.LumberjackJob;
 import com.lingsan1225.maiddispatch.maid.jobs.TerraformJob;
 import com.lingsan1225.maiddispatch.phone.PhoneWishData;
+import com.lingsan1225.maiddispatch.phone.StationMessages;
+import com.lingsan1225.maiddispatch.phone.StationNames;
 import com.github.tartaricacid.touhoulittlemaid.api.task.IMaidTask;
 import com.github.tartaricacid.touhoulittlemaid.api.task.IRangedAttackTask;
 import com.github.tartaricacid.touhoulittlemaid.entity.chatbubble.implement.TextChatBubbleData;
@@ -187,7 +189,7 @@ public class TerminalBehavior extends Behavior<EntityMaid> {
                     BlockPos assignedSeat = station.tryBindMaid(level, maid);
                     if (assignedSeat != null) {
                         maid.getChatBubbleManager().addChatBubble(TextChatBubbleData.type2(
-                            Component.translatable("bubble.biocomputer_maid_bridge.bound_station", station.getStationName())
+                            Component.translatable("bubble.biocomputer_maid_bridge.bound_station", StationNames.displayComponent(station.getStationName()))
                         ));
                     }
                 }
@@ -527,14 +529,18 @@ public class TerminalBehavior extends Behavior<EntityMaid> {
             case EMERGENCY_RETREAT -> {
                 BlockPos dangerPos = chunkMiningJob.getLastThreatPos() != null ? chunkMiningJob.getLastThreatPos() : maid.blockPosition();
                 String threatName = chunkMiningJob.getLastThreatName();
-                if (threatName == null || threatName.isBlank()) threatName = "地下敌对生物";
+                Component threatComp = (threatName == null || threatName.isBlank())
+                    ? Component.translatable("message.biocomputer_maid_bridge.mining.unknown_hostile")
+                    : Component.literal(threatName);
                 String coord = dangerPos.getX() + "," + dangerPos.getY() + "," + dangerPos.getZ();
-                String alertMsg = "⚠ 采矿女仆「" + maid.getDisplayName().getString() + "」在 (" + coord
-                    + ") 被「" + threatName + "」索敌/攻击，已立即逃离并安全撤回休息站！";
+                Component alertComp = Component.translatable(
+                    "message.biocomputer_maid_bridge.mining.emergency_retreat",
+                    maid.getDisplayName(), coord, threatComp
+                );
                 if (order.notifyPlayerId() != null && order.sourceComputerKey() != null && !order.sourceComputerKey().isBlank()) {
                     PhoneWishData.get(level).pushDirectNotification(
                         level, order.notifyPlayerId(), order.sourceComputerKey(),
-                        "【" + station.getStationName() + " · 采矿遇险】", alertMsg, true
+                        StationMessages.stationMiningSender(station.getStationName()), alertComp, true
                     );
                 }
                 ServerLevel stationLevel = WirelessIORouter.resolveStationLevel(level, station);
@@ -585,16 +591,42 @@ public class TerminalBehavior extends Behavior<EntityMaid> {
                 Component.translatable("bubble.biocomputer_maid_bridge.combat_low_hp_retreat")
             ));
             if (order.notifyPlayerId() != null && order.sourceComputerKey() != null && !order.sourceComputerKey().isBlank()) {
-                String lootText = depositedLoot > 0 ? ("并卸下战利品 " + depositedLoot + " 件") : "";
-                String lostText = retreatHeal.lostReleasedCount() > 0
-                    ? ("；另有 " + retreatHeal.lostReleasedCount() + " 件借出军械未能找回，已记入遗失审计：" + String.join("、", retreatHeal.lostDetails()))
-                    : "";
+                Component retreatMsg;
+                boolean hasLoot = depositedLoot > 0;
+                boolean hasLost = retreatHeal.lostReleasedCount() > 0;
+                if (hasLoot && hasLost) {
+                    retreatMsg = Component.translatable(
+                        "message.biocomputer_maid_bridge.combat.low_hp_retreat_loot_lost",
+                        maid.getDisplayName(),
+                        depositedLoot,
+                        retreatHeal.lostReleasedCount(),
+                        StationMessages.joinList(retreatHeal.lostDetailComponents())
+                    );
+                } else if (hasLoot) {
+                    retreatMsg = Component.translatable(
+                        "message.biocomputer_maid_bridge.combat.low_hp_retreat_loot",
+                        maid.getDisplayName(),
+                        depositedLoot
+                    );
+                } else if (hasLost) {
+                    retreatMsg = Component.translatable(
+                        "message.biocomputer_maid_bridge.combat.low_hp_retreat_lost",
+                        maid.getDisplayName(),
+                        retreatHeal.lostReleasedCount(),
+                        StationMessages.joinList(retreatHeal.lostDetailComponents())
+                    );
+                } else {
+                    retreatMsg = Component.translatable(
+                        "message.biocomputer_maid_bridge.combat.low_hp_retreat",
+                        maid.getDisplayName()
+                    );
+                }
                 PhoneWishData.get(level).pushDirectNotification(
                     level,
                     order.notifyPlayerId(),
                     order.sourceComputerKey(),
-                    "【" + station.getStationName() + " · 战损保护】",
-                    "支援女仆「" + maid.getDisplayName().getString() + "」生命垂危，已紧急跃迁回休息站回血、归还军械装备" + lootText + lostText + "！",
+                    StationMessages.stationCombatSender(station.getStationName()),
+                    retreatMsg,
                     true
                 );
             }
@@ -1839,14 +1871,18 @@ public class TerminalBehavior extends Behavior<EntityMaid> {
             && chunkMiningJob.checkThreatDuringDeposit(level, maid)) {
             BlockPos dangerPos = chunkMiningJob.getLastThreatPos() != null ? chunkMiningJob.getLastThreatPos() : maid.blockPosition();
             String threatName = chunkMiningJob.getLastThreatName();
-            if (threatName == null || threatName.isBlank()) threatName = "地下敌对生物";
+            Component threatComp = (threatName == null || threatName.isBlank())
+                ? Component.translatable("message.biocomputer_maid_bridge.mining.unknown_hostile")
+                : Component.literal(threatName);
             String coord = dangerPos.getX() + "," + dangerPos.getY() + "," + dangerPos.getZ();
-            String alertMsg = "⚠ 采矿女仆「" + maid.getDisplayName().getString() + "」在卸货途中 (" + coord
-                + ") 被「" + threatName + "」索敌/攻击，已立即逃离并安全撤回休息站！";
+            Component alertComp = Component.translatable(
+                "message.biocomputer_maid_bridge.mining.deposit_emergency_retreat",
+                maid.getDisplayName(), coord, threatComp
+            );
             if (order.notifyPlayerId() != null && order.sourceComputerKey() != null && !order.sourceComputerKey().isBlank()) {
                 PhoneWishData.get(level).pushDirectNotification(
                     level, order.notifyPlayerId(), order.sourceComputerKey(),
-                    "【" + station.getStationName() + " · 采矿遇险】", alertMsg, true
+                    StationMessages.stationMiningSender(station.getStationName()), alertComp, true
                 );
             }
             depositBeforeEmergencyRetreat(stationLevel, station, maid, order);

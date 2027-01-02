@@ -17,7 +17,7 @@
     {
       "type": "patchouli:text",
       "title": "Safety & Example",
-      "text": "$(sec)Safety Guard:$() Destructive orders touching chests, stations, beacons, or ender chests open a warning popup so you can cancel or override.$(br2)$(sec)Example:$() Sneak-click a hill base, aim up and $(hl)Ctrl+Right-Click$() the peak, tune with scroll, and click Terraform Clear!"
+      "text": "$(sec)Safety Guard:$() Destructive orders touching containers, stations, beds, Pocket Workshop, Create machines, or Biocomputers (ores & mineral blocks excluded) open a warning popup to cancel or override.$(br2)$(sec)Example:$() Sneak-click a hill base, $(hl)Ctrl+Right-Click$() the peak, tune with scroll, and run Terraform Clear!"
     },
     {
       "type": "patchouli:text",
